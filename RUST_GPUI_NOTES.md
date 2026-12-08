@@ -16,17 +16,18 @@ the repository root. The startup script resolves the path before Next.js
 changes to its standalone directory. Keep the database outside the build
 output. Use SQLite's backup command for a consistent copy of a live database.
 
-The Pro runs Canvix in the `canvix-self-hosted` Rex job. It listens on
+The Pro runs Canvix in the `canvix-web` Rex job. It listens on
 `127.0.0.1:3000`. Tailscale Serve provides HTTPS on port 8520 under the
 tailnet's existing access rules.
 
 ```sh
-~/bin/tmrun canvix-self-hosted -- env PORT=3000 /opt/homebrew/bin/bun run start
+~/bin/tmrun canvix-web -- env PORT=3000 /opt/homebrew/bin/bun run start
 tailscale serve --bg --https=8520 http://127.0.0.1:3000
 ```
 
 The job stays up when the chat closes. Start it again after reboot once the
-NVMe is mounted. Verify `/api/health?v=2` and confirm the app is loopback-only
+NVMe is mounted. If Rex kept its finished session open, close that stopped
+session first or use a new job label. Verify `/api/health?v=2` and confirm the app is loopback-only
 before changing the proxy. If you need to remove the proxy, turn off this port
 with `tailscale serve --https=8520 off`.
 
