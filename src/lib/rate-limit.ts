@@ -40,6 +40,7 @@ export type RateLimitBucket =
   | 'collab:presence'
   | 'comments:create'
   | 'media:init'
+  | 'import:canva-paste'
   | 'plugins:install'
   | 'plugins:serve'
   | 'stockvideo:search'
@@ -74,6 +75,7 @@ export const RATE_LIMITS: Record<RateLimitBucket, RateLimitConfig> = {
   'collab:presence': { windowMs: 60_000, max: 120 },
   'comments:create': { windowMs: 60_000, max: 60 },
   'media:init': { windowMs: 60_000, max: 30 },
+  'import:canva-paste': { windowMs: 60_000, max: 20 },
   // installs are rare and heavy (server-side fetch fan-out) — a
   // generous ceiling that still blocks scripted bulk installs
   'plugins:install': { windowMs: 60_000, max: 10 },

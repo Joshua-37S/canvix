@@ -8,12 +8,34 @@ import {
   parseEnvelope,
   sanitizePastedElements,
   readPastedElements,
+  readForeignPaste,
   capturePastedImage,
   fileFromClipboard,
   MAX_PASTE_ELEMENTS,
   CANVIX_MIME,
 } from './system-clipboard'
 import type { AnyElement } from '@/lib/types'
+
+describe('foreign clipboard formats', () => {
+  function clipboard(data: Record<string, string>) {
+    return { getData: (format: string) => data[format] ?? '' } as unknown as DataTransfer
+  }
+
+  it('retains visible HTML as a fallback for Canva custom data', () => {
+    const paste = readForeignPaste(clipboard({
+      'application/x-canva': 'example-opaque-data',
+      'text/html': '<p>Editable</p>',
+    }))
+    expect(paste).toMatchObject({ format: 'capture', explicitCanva: true })
+    expect(JSON.parse(paste!.input)).toEqual({ 'data-canva': 'example-opaque-data', html: '<p>Editable</p>' })
+  })
+
+  it('distinguishes structured captures from normal text', () => {
+    expect(readForeignPaste(clipboard({ 'text/plain': '{"pages":[]}' }))).toMatchObject({ format: 'capture' })
+    expect(readForeignPaste(clipboard({ 'text/plain': 'A heading' }))).toBeNull()
+    expect(readForeignPaste(clipboard({ 'text/html': '<p>HTML</p>' }))).toMatchObject({ format: 'html', explicitCanva: false })
+  })
+})
 
 function textEl(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {

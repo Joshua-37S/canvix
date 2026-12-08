@@ -35,8 +35,9 @@
 //   `upload`) already run opennextjs-cloudflare themselves and are
 //   unaffected.
 
-import { execSync } from 'node:child_process'
+import { execFileSync, execSync } from 'node:child_process'
 import { cpSync } from 'node:fs'
+import { resolve } from 'node:path'
 
 /** run a shell command, inheriting stdio so CI logs stream normally */
 function run(cmd) {
@@ -51,8 +52,16 @@ if (isWorkersBuildsCi) {
   // the build itself is non-interactive in CI either way.
   run('opennextjs-cloudflare build')
 } else {
+  const bridge = 'crates/canvix-canva-bridge'
+  const executable = process.platform === 'win32' ? 'canvix-canva-bridge.exe' : 'canvix-canva-bridge'
+  const binary = process.env.CANVIX_BRIDGE_BINARY || resolve(bridge, 'target', 'release', executable)
+  if (!process.env.CANVIX_BRIDGE_BINARY) {
+    execFileSync('cargo', ['build', '--locked', '--release', '--manifest-path', `${bridge}/Cargo.toml`,
+      '--target-dir', `${bridge}/target`], { stdio: 'inherit' })
+  }
   run('next build')
   // standalone server layout (Vercel / self-hosted `npm start` / Windows package)
   cpSync('.next/static', '.next/standalone/.next/static', { recursive: true, force: true })
   cpSync('public', '.next/standalone/public', { recursive: true, force: true })
+  cpSync(binary, `.next/standalone/${executable}`)
 }

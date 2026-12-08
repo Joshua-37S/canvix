@@ -22,6 +22,7 @@ node_modules
 /data/
 /.agent-scratch/
 /.reviews/
+/crates/canvix-canva-bridge/target/
 
 # misc
 .DS_Store

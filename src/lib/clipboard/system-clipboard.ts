@@ -16,11 +16,87 @@
 // only ever sees shapes it could have produced itself.
 // ─────────────────────────────────────────────────────────────
 
-import type { AnyElement, ElementType } from '@/lib/types'
+import type { AnyElement, ElementType, PageData } from '@/lib/types'
 import { isImageFilterId, clampFilterIntensity } from '@/lib/image-filters'
 import { isChartKind, clampChartHole, sanitizeChartLabels, sanitizeChartSeries } from '@/lib/chart-geometry'
 
 export const CANVIX_MIME = 'application/x-canvix'
+const MAX_FOREIGN_PASTE = 512 * 1024
+
+export interface ForeignPaste {
+  format: 'html' | 'capture'
+  input: string
+  explicitCanva: boolean
+}
+
+/** Capture synchronous clipboard data before the browser invalidates it. */
+export function readForeignPaste(dt: DataTransfer): ForeignPaste | null {
+  try {
+    const custom = dt.getData('application/x-canva') || dt.getData('application/x-canva+json')
+      || dt.getData('x/html')
+    const html = dt.getData('text/html')
+    if (custom) {
+      if (custom.trimStart().startsWith('<')) return { format: 'html', input: custom, explicitCanva: true }
+      return {
+        format: 'capture',
+        input: html && custom.length + html.length < MAX_FOREIGN_PASTE / 2
+          ? JSON.stringify({ 'data-canva': custom, html }) : custom,
+        explicitCanva: true,
+      }
+    }
+    if (html) {
+      return { format: 'html', input: html, explicitCanva: /data-canva|application\/x-canva|<!--\s*canva:/i.test(html) }
+    }
+    const plain = dt.getData('text/plain')
+    if (/^\s*[\[{]/.test(plain) && /"(?:pages|slides|capture|html|x\/html|elements|layers)"\s*:/.test(plain.slice(0, 4096))) {
+      return { format: 'capture', input: plain, explicitCanva: true }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+export async function convertForeignPaste(paste: ForeignPaste) {
+  if (paste.input.length > MAX_FOREIGN_PASTE || new TextEncoder().encode(paste.input).length > MAX_FOREIGN_PASTE) {
+    throw new Error('Copy a smaller selection. Clipboard imports are limited to 512 KiB.')
+  }
+  const response = await fetch('/api/import/canva-paste', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ format: paste.format, input: paste.input }),
+    signal: AbortSignal.timeout(10_000),
+  })
+  const result = await response.json() as {
+    app?: string
+    v?: number
+    pages?: PageData[]
+    report?: { converted: number; unsupportedCount: number; unsupported: string[]; fontFallbacks: string[] }
+    error?: string
+  }
+  if (!response.ok || result.app !== 'canvix' || result.v !== 1 || !result.pages || !result.report) {
+    throw new Error(result.error || 'The clipboard content could not be imported.')
+  }
+  const { pages, report } = result
+  // Keep small assets inline. Larger rasters use the existing local uploads
+  // library so a single data URL cannot exceed the collaboration limit.
+  for (const page of pages) {
+    for (const [index, element] of page.elements.entries()) {
+      if (element.type !== 'image' || !element.src.startsWith('data:') || element.src.length <= 80_000) continue
+      try {
+        const { uploadMediaFile, mediaSrc } = await import('@/lib/media/media-client')
+        const bytes = await (await fetch(element.src)).blob()
+        const upload = await uploadMediaFile(new File([bytes], 'Clipboard image', { type: bytes.type }))
+        page.elements[index] = { ...element, src: mediaSrc(upload.id) }
+      } catch {
+        page.elements[index] = { ...element, type: 'frame', frameShape: 'rect', src: '', fill: '#E3E8ED' }
+        report.unsupportedCount++
+        report.unsupported.push('A large image could not be stored. Its frame was preserved.')
+      }
+    }
+  }
+  return { pages, report }
+}
 
 const KNOWN_TYPES: ReadonlySet<string> = new Set([
   'text', 'rect', 'ellipse', 'triangle', 'star', 'line', 'path', 'stroke',

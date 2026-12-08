@@ -16,3 +16,6 @@
 - A standalone process can start without a working storage driver. Deno
   passed process startup after CommonJS detection, then failed the SQLite
   health probe because libSQL resolved its web client.
+- Treat embedded clipboard metadata as a candidate, not as a prerequisite
+  for using visible HTML. Preserve unsupported-object warnings and test
+  UTF-16 offsets with multi-unit characters.

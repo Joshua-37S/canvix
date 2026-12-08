@@ -30,6 +30,70 @@ no private designs, payload samples, media or live Canva session.
 
 ## Converter Boundary
 
+The [Rust bridge](crates/canvix-canva-bridge/) parses clipboard content into
+the same public scene types a GPUI client can import. The Canvix projection
+returns the native v1 clipboard envelope, up to eight pages and a coverage
+report. The editor inserts the first page's objects onto the open canvas
+and appends any remaining imported pages. The existing Canvix clipboard,
+plain text and OS image handlers remain available.
+
+### Supported Input
+
+- HTML flow text, inline styles and fixed or absolute boxes. The bridge maps
+  basic font styles, explicit line breaks, fills, borders, rounded corners,
+  lists, rectangular tables and nested 2D transforms. It reports flex/grid
+  approximation, effects and unrepresentable shear or reflection.
+- Inline SVG rectangles, circles, ellipses, lines, marker directions,
+  polygons, polylines and text. SVG viewport transforms are applied before
+  projecting elements. Arbitrary SVG paths, masks, filters and unsupported
+  viewBox alignment appear in the coverage report.
+- JSON with `pages` or `slides`, or a page containing
+  `elements`, `layers`, `objects` or `nodes`. Optional
+  `capture`, `document`, `design`, `payload` or `clipboard`
+  wrappers are recognised. Text styles can use inclusive start and
+  exclusive end UTF-16 offsets. A range cutting a surrogate pair is
+  rejected while preserving the source text.
+- Embedded PNG, JPEG, GIF and WebP data URLs and same-origin
+  `/api/media/<id>` references. Larger embedded images use the existing
+  uploads library. External and unresolved images become frames. The
+  content hash stays as source metadata where available.
+
+The bridge treats input as data. It does not run scripts, execute styles,
+render a browser page or fetch arbitrary resources. It bounds inputs to
+512 KiB, 4,000 parsed nodes, 32 levels of nesting, eight pages and 200
+objects. Unsupported objects are reported. Opting into raster fallback
+reports that an explicit image is required. The service does not
+automatically render untrusted HTML.
+
+### Runtime and Live Clipboard Checklist
+
+The Pro uses the native arm64 executable behind
+`POST /api/import/canva-paste`. Its Homebrew compiler has no installed
+browser WebAssembly standard library or bindings tool. Builds copy the
+native executable alongside the standalone Next server. The pure Rust
+library does not depend on the server or runtime.
+
+When testing a real Canva tab, copy a synthetic canvas containing one
+editable heading, a shape and a picture. Confirm which of the following
+survive the browser clipboard event, without recording workspace IDs,
+asset credentials or real design content:
+
+1. `text/html`, `text/plain`, `application/x-canva`,
+   `application/x-canva+json`, `x/html` and any raster fallback.
+2. Whether the HTML has a CF_HTML header, fragment markers, a
+   `data-canva` or `data-canva-clipboard` attribute, a recognised
+   comment prefix, or a typed payload inside a script element.
+3. Whether the payload is ordinary JSON, padded or URL-safe base64 JSON,
+   an opaque binary envelope, or only a bitmap. For an opaque envelope,
+   the bridge attempts the visible HTML and reports unsupported metadata.
+4. Whether positions and fonts are present inline, or only available
+   through class names, external CSS or private media bindings.
+
+The synthetic fixtures exercise these candidate carriers. The exact
+clipboard formats emitted by a live Canva tab remain unverified.
+
+### Design Notes
+
 Use a renderer-independent scene model for pages, layers, text runs,
 transforms and content-hashed asset references. Parse approved source HTML
 or capture JSON as data. Resolve supported inline styles and transforms

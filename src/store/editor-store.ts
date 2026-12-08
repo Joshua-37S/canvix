@@ -86,6 +86,22 @@ function emit(op: CollabOp) {
   }
 }
 
+function emitAddedElements(pageId: string, elements: AnyElement[]) {
+  let batch: AnyElement[] = []
+  let length = 0
+  for (const element of elements) {
+    const size = JSON.stringify(element).length + 1
+    if (batch.length && length + size > 200_000) {
+      emit({ kind: 'elements:add', pageId, elements: batch })
+      batch = []
+      length = 0
+    }
+    batch.push(element)
+    length += size
+  }
+  if (batch.length) emit({ kind: 'elements:add', pageId, elements: batch })
+}
+
 interface EditorState {
   designId: string | null
   designName: string
@@ -613,7 +629,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const next = editPage(pages, currentPage)
     next[currentPage].elements = [...next[currentPage].elements, ...clones]
     set({ pages: next, selectedIds: clones.map((c) => c.id), dirty: true, version: get().version + 1 })
-    emit({ kind: 'elements:add', pageId: next[currentPage].id, elements: clones })
+    emitAddedElements(next[currentPage].id, clones)
   },
 
   copySelection: () => {
@@ -1114,7 +1130,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const stamped = els.map((e) => ({ ...clone(e), _m: nowHlc() }) as AnyElement)
     next[currentPage].elements = [...next[currentPage].elements, ...stamped]
     set({ pages: next, selectedIds: stamped.map((e) => e.id), dirty: true, version: get().version + 1 })
-    emit({ kind: 'elements:add', pageId: next[currentPage].id, elements: stamped })
+    emitAddedElements(next[currentPage].id, stamped)
   },
   replaceCurrentPage: (page) => {
     get().autoVersion('Magic Layers')
@@ -1128,7 +1144,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   appendPage: (page) => {
     get().pushHistory()
     const { pages } = get()
-    set({ pages: [...pages, clonePage(page)], currentPage: pages.length, selectedIds: [] })
+    set({ pages: [...pages, clonePage(page)], currentPage: pages.length, selectedIds: [],
+      dirty: true, version: get().version + 1 })
     emit({ kind: 'page:add', page })
   },
 

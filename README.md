@@ -491,6 +491,9 @@ project and never unlock exclusive editor features.
 
 ## Quick Start With SQLite
 
+Install Bun, Node.js and a current stable Rust toolchain. The standalone
+build compiles the local Canva clipboard converter with Cargo.
+
 This fork runs the Bun standalone server with SQLite on disk. Install Bun
 and a supported Node.js version from [`.node-version`](.node-version).
 

@@ -28,6 +28,7 @@ coverage
 # node tooling local state
 node_modules
 src/generated
+crates/canvix-canva-bridge/target
 npm-debug.log*
 
 # local editor / OS noise

@@ -12,6 +12,11 @@ RUN npm ci --no-audit --no-fund \
  && test -f src/generated/prisma/internal/class.ts
 
 # ── 2. builder ────────────────────────────────────────────────────
+FROM rust:1-bookworm AS paste-bridge
+WORKDIR /bridge
+COPY crates/canvix-canva-bridge ./
+RUN cargo build --locked --release
+
 FROM node:22-slim AS builder
 WORKDIR /app
 
@@ -19,8 +24,10 @@ WORKDIR /app
 # Builds) — Docker is the plain standalone path, so pin it off.
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/src/generated ./src/generated
+COPY --from=paste-bridge /bridge/target/release/canvix-canva-bridge /opt/canvix-canva-bridge
 COPY . .
 ENV WORKERS_CI=
+ENV CANVIX_BRIDGE_BINARY=/opt/canvix-canva-bridge
 RUN npm run build \
  && test -f .next/standalone/server.js \
  || (echo "✗ next build did not emit .next/standalone" && exit 1)

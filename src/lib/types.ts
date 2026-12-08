@@ -215,6 +215,7 @@ export interface LineElement extends BaseElement {
 
 export interface ImageElement extends BaseElement {
   type: 'image'
+  sourceAssetHash?: string
   src: string // dataURL or remote URL (CORS-enabled)
   radius: number // corner clip
   naturalWidth: number
@@ -343,6 +344,7 @@ export const FRAME_SHAPE_LABELS: Record<FrameShape, string> = {
 /** Canva-style frame — an image clipped inside a shape. `src` empty = placeholder. */
 export interface FrameElement extends BaseElement {
   type: 'frame'
+  sourceAssetHash?: string
   frameShape: FrameShape
   /** image source (dataURL or https) — when unset the frame renders a dashed placeholder */
   src: string

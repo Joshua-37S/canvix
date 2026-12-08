@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic'
 import { X, Keyboard, Eye } from 'lucide-react'
 import { useAppStore } from '@/store/app-store'
 import { useEditorStore, type PanelId } from '@/store/editor-store'
-import { readPastedElements, capturePastedImage, fileFromClipboard } from '@/lib/clipboard/system-clipboard'
+import { readPastedElements, readForeignPaste, convertForeignPaste, capturePastedImage, fileFromClipboard } from '@/lib/clipboard/system-clipboard'
 import { TopBar } from './TopBar'
 import { LeftRail } from './LeftRail'
 import { ContextToolbar } from './PropertiesBar'
@@ -38,6 +38,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { toast } from '@/hooks/use-toast'
 import type { ImageElement, PageData } from '@/lib/types'
+import { createTextElement } from '@/lib/types'
 import { ensureDocumentFonts } from '@/lib/fonts/loader'
 
 const CanvasStage = dynamic(() => import('./canvas/CanvasStage'), { ssr: false })
@@ -420,7 +421,8 @@ export default function Editor() {
   //      through the uploads-library rail (D1), embed as fallback
   //   2. a Canvix envelope (custom MIME, or the text/plain fallback
   //      Firefox writes) → sanitized elements — cross-tab copy
-  //   3. otherwise the internal clipboard (same-tab latency path)
+  //   3. foreign structured content → the data-only clipboard bridge
+  //   4. otherwise the internal clipboard (same-tab latency path)
   // Read-only designs never paste; typing surfaces keep their default.
   useEffect(() => {
     const isTyping = () => {
@@ -439,8 +441,9 @@ export default function Editor() {
       // read EVERYTHING synchronously — the DataTransfer is neutered
       // the moment this handler returns (async continuations see '');
       // for files that means starting the byte read inside the handler
-      const img = capturePastedImage(dt)
       const els = readPastedElements(dt)
+      const foreign = readForeignPaste(dt)
+      const img = foreign?.explicitCanva && !els.length ? null : capturePastedImage(dt)
 
       // 1. OS image → the media-store library rail (D1)
       if (img) {
@@ -464,7 +467,46 @@ export default function Editor() {
         state.pasteElements(els)
         return
       }
-      // 3. internal clipboard — the same-tab fast path
+      if (foreign) {
+        e.preventDefault()
+        const designId = state.designId
+        const pageId = state.pages[state.currentPage]?.id
+        void convertForeignPaste(foreign).then(({ pages, report }) => {
+          const latest = useEditorStore.getState()
+          if (latest.readOnly || latest.designId !== designId || latest.pages[latest.currentPage]?.id !== pageId) return
+          const [first, ...rest] = pages
+          if (first?.elements.length) latest.pasteElements(first.elements)
+          if (report.converted) {
+            for (const page of rest) {
+              latest.appendPage({
+                ...page,
+                id: crypto.randomUUID(),
+                elements: [],
+              })
+              latest.addElementsBulk(page.elements.map((element) => ({ ...element, id: crypto.randomUUID() })))
+            }
+          }
+          const warnings = [
+            report.unsupportedCount ? `${report.unsupportedCount} warnings` : '',
+            report.fontFallbacks.length ? `${report.fontFallbacks.length} font substitutions` : '',
+          ].filter(Boolean)
+          toast({
+            title: report.converted ? `Pasted ${report.converted} editable objects` : 'No editable objects found',
+            description: [...warnings, ...report.unsupported.slice(0, 2)].join(' · ') || undefined,
+          })
+        }).catch((error: unknown) => {
+          toast({ title: 'Clipboard import failed', description: error instanceof Error ? error.message : 'Try a smaller selection.' })
+        })
+        return
+      }
+      // Plain text stays editable when pasted onto the canvas.
+      const plain = dt.getData('text/plain')
+      if (plain.trim()) {
+        e.preventDefault()
+        state.pasteElements([createTextElement({ text: plain.slice(0, 20_000), align: 'left' })])
+        return
+      }
+      // Internal clipboard, for browsers that expose no OS clipboard data.
       if (state.hasInternalClipboard()) {
         e.preventDefault()
         state.pasteClipboard()
