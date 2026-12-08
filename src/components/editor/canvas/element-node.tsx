@@ -2,7 +2,7 @@
 
 import Konva from 'konva'
 import { memo, useCallback, useEffect, useMemo, useRef } from 'react'
-import { Ellipse, Group, Image as KonvaImage, Line, Path, Rect, Text } from 'react-konva'
+import { Arrow, Ellipse, Group, Image as KonvaImage, Line, Path, Rect, Text } from 'react-konva'
 import type { KonvaEventObject } from 'konva/lib/Node'
 import type {
   AnyElement,
@@ -897,13 +897,14 @@ function ElementNodeImpl({ element: el, interactive, coarse, hiding, hideCell, r
       }
       if (l.arrowStart || l.arrowEnd) {
         return (
-          <Line
+          <Arrow
             {...shared}
             fill={l.stroke}
             pointerLength={Math.max(10, l.strokeWidth * 2.4)}
             pointerWidth={Math.max(8, l.strokeWidth * 2)}
             pointerAtBeginning={l.arrowStart}
-            pointerAtEnd={l.arrowEnd}
+            pointerAtEnding={l.arrowEnd}
+            hitStrokeWidth={Math.max(hitStrokeFloor(!!coarse), l.strokeWidth)}
           />
         )
       }
