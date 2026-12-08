@@ -39,22 +39,86 @@ with `tailscale serve --https=8520 off`.
   This install starts with a new database. A later PostgreSQL import should
   copy rows in foreign-key order and verify counts, IDs, media hashes and
   document round-trips on a staging copy before cutover.
-- The application and seed share `src/lib/db-client.ts`. Prisma's command-line
-  migration runner uses a local SQLite file. App and seed can connect directly
-  to Turso with `DATABASE_URL=libsql://…` and `TURSO_AUTH_TOKEN` in a local
-  environment file. Use the Turso CLI to apply the checked-in SQL separately,
-  then seed the remote database with `bun run db:seed`.
-- Deployment verification covered local libSQL on the Pro. Turso service
-  provisioning and an embedded replica are future deployment steps. The
-  replica needs an explicit sync policy and an online writer. Validate media
-  sizes, write contention and collaboration latency against the chosen Turso
-  plan before switching.
+- The application and seed share `src/lib/db-client.ts`. Run local migrations
+  on standalone SQLite. For Turso, apply the checked-in SQL on the primary, then
+  run `bun run db:seed` in direct Turso mode. Keep tokens in local server
+  configuration and keep the original NVMe file until import is verified.
 - SQLite uses numbered `?N` binds for existing raw queries. Chunked uploads
   compare the stored byte length and cast concatenated bytes back to BLOB.
   Collaboration inserts use the unique `(designId, eventId)` index and a
   targeted conflict clause so a retried batch does not duplicate events.
   The Prisma `Int` sequence uses a signed 32-bit range. Treat cursors as
   opaque positions and review the limit before a large legacy event import.
+
+## Turso, Replicas and Offline Editing
+
+| Mode | Server environment | Behaviour |
+| --- | --- | --- |
+| Local | Leave database variables unset, or set `DATABASE_URL=file:./data/canvix.db`. | A local writable NVMe database. |
+| Remote | Set `TURSO_DATABASE_URL=libsql://…` and `TURSO_AUTH_TOKEN`. Unset `DATABASE_URL` when using the alias. | Direct connection to an existing Turso primary. A remote `DATABASE_URL` also works. |
+| Embedded replica | Set `LIBSQL_SYNC_URL=libsql://…` and `TURSO_AUTH_TOKEN`. Leave `DATABASE_URL` unset for `data/canvix-replica.db`, or point it at a new local file. | Local reads, periodic 30-second sync and writes forwarded to the primary. An explicit `DATABASE_URL` must be a file for this mode. |
+
+Prisma and its adapter currently resolve to **6.19.3**, with
+`@libsql/client` **0.8.1**. The **6.16.0** adapter's npm metadata also
+requires the libSQL client. The Prisma factory consumes that client's
+execution and transaction interfaces. The pure-Rust Turso Database
+(formerly Limbo) exposes a different prepared-statement API. Its
+`@tursodatabase/database` package cannot substitute for libSQL in this
+factory. Using it would need a separate Prisma driver adapter or a native
+persistence layer. Use a new test file for a Rust pilot. See
+[Prisma's v6 driver guide](https://docs.prisma.io/docs/orm/v6/overview/databases/turso),
+[Turso's SDK comparison](https://docs.turso.tech/sdk/ts/reference) and
+[the pure-Rust engine's compatibility notes](https://github.com/tursodatabase/turso/blob/main/COMPAT.md).
+
+The pinned libSQL replica needs the primary for writes. The Air and Neo
+currently connect to the same Pro server. The browser can queue edits in an
+open editor during a disconnect and replay them after reconnecting. Offline
+cold launch and offline media uploads require additional app work. A full
+server replica contains account, session and provider data, so keep it and
+its token on a trusted server. A future per-user offline client can store
+selected designs and media and send authorised, idempotent edits to the
+server. A database sync that replaces a whole JSON row cannot arbitrate
+simultaneous edits inside that row. Hosted and replica operation still need
+an acceptance pass against a provisioned primary.
+
+## Runtime and Packaging
+
+- **Bun 1.4.5 (Zig and JavaScriptCore).** Runs the Pro service. Keep it for
+  this setup. The standalone bundle has native libSQL and Sharp dependencies.
+- **Node 26.14.0 (V8).** The same macOS standalone bundle returned
+  a healthy SQLite response with 366 templates. Next.js documents the standalone `node server.js` entry.
+  Set the absolute SQLite URL and loopback bind before launching it.
+  Use this entry point in the Linux container.
+  [Next.js standalone output](https://nextjs.org/docs/app/api-reference/config/next-config-js/output)
+- **Deno 2.9.8 (Rust and V8).** On the Pro, the unmodified entry failed
+  because `require` was unavailable. `--unstable-detect-cjs`
+  enabled startup with local `node_modules` and FFI, but the bundled
+  libSQL selected its Deno web export and rejected the local `file:` URL.
+  `/api/health` returned 503. A future trial can explicitly select the
+  native Node export in a separate build and recheck database writes,
+  auth cookies, SSE, media ranges and Sharp export.
+  [Deno's Node compatibility notes](https://docs.deno.com/runtime/fundamentals/node/)
+- **Build.** The build log identifies Turbopack, the Rust bundler.
+  Next already uses Rust-based SWC for the compiler and Lightning CSS
+  in Turbopack for CSS. The type-check is still TypeScript. Moving the
+  server to Deno would leave these build layers in place.
+  [Turbopack](https://nextjs.org/docs/app/api-reference/turbopack),
+  [SWC](https://nextjs.org/docs/architecture/nextjs-compiler),
+  [Lightning CSS](https://nextjs.org/docs/pages/api-reference/config/next-config-js/useLightningcss)
+- **Dock wrapper.** Pake can wrap the existing HTTPS origin in a macOS
+  WebView. Use Tauri directly if native file access, a narrowly scoped
+  command bridge or a bundled local process becomes necessary. Keep
+  remote navigation outside privileged WebViews and verify clipboard,
+  file export and on-device inference before shipping either.
+  [Pake](https://github.com/tw93/Pake),
+  [Tauri security model](https://v2.tauri.app/security/)
+- **Containers.** Kiri and OrbStack run Linux VMs on macOS. Use them for
+  Linux parity when needed. Keep the SQLite volume inside the VM and use
+  SQLite backups to move data. The existing Docker VM could validate
+  Compose configuration but ran out of disk space when downloading its
+  base image. The Pro's live service remains bare-metal.
+  [Kiri architecture](https://docs.runkiri.com/how-it-works/),
+  [OrbStack architecture](https://docs.orbstack.dev/architecture)
 
 ## Document Contract
 

@@ -14,11 +14,12 @@
 // ─────────────────────────────────────────────────────────────
 
 import type { NextRequest } from 'next/server'
+import type { Design } from '@/generated/prisma/client'
 import { db } from '@/lib/db'
 import { getSessionUser, type SessionUser } from '@/lib/auth/session'
 
 export interface DesignAccess {
-  design: { id: string; ownerId: string | null } & Record<string, unknown>
+  design: Design
   user: SessionUser | null
   /** true unless the design is owned by someone else */
   canEdit: boolean
@@ -52,7 +53,7 @@ export async function resolveDesignAccess(
     getSessionUser(req),
   ])
   if (!design) return null
-  return { design: design as DesignAccess['design'], user, canEdit: canEditDesign(design, user) }
+  return { design, user, canEdit: canEditDesign(design, user) }
 }
 
 /** Standard 403 body for mutating routes. */

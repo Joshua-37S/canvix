@@ -64,7 +64,7 @@ async function __canvix_post(req: NextRequest) {
         { status: 415 },
       )
     }
-    if (!Number.isFinite(size) || size <= 0 || size > MAX_MEDIA_MB * 1024 * 1024) {
+    if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_MEDIA_MB * 1024 * 1024) {
       return NextResponse.json(
         { error: `File must be between 1 byte and ${MAX_MEDIA_MB} MB.` },
         { status: 413 },
@@ -85,36 +85,33 @@ async function __canvix_post(req: NextRequest) {
     // v0.14 (D1): quota — the attribution's kept-library bytes + this
     // upload must fit. In-flight (not yet finalized) rows count too, so
     // parallel uploads can't sail past the cap together.
-    const usedRows = await db.$queryRawUnsafe<{ used: bigint | number }[]>(
-      `SELECT COALESCE(SUM(size), 0) AS used FROM "Media"
-        WHERE ("keepInLibrary" = true OR "finalizedAt" IS NULL) AND (
-          ("ownerId" = ?1 AND ?1 IS NOT NULL) OR ("anonKey" = ?2 AND ?2 IS NOT NULL))`,
-      ownerId,
-      anonKey,
-    )
-    const used = Number(usedRows[0]?.used ?? 0)
-    if (used + Math.round(size) > QUOTA_BYTES) {
+    const reservation = await db.$transaction(async (tx) => {
+      const usedRows = await tx.$queryRawUnsafe<{ used: bigint | number }[]>(
+        `SELECT COALESCE(SUM(size), 0) AS used FROM "Media"
+          WHERE ("keepInLibrary" = true OR "finalizedAt" IS NULL) AND (
+            ("ownerId" = ?1 AND ?1 IS NOT NULL) OR ("anonKey" = ?2 AND ?2 IS NOT NULL))`,
+        ownerId,
+        anonKey,
+      )
+      const usedBytes = Number(usedRows[0]?.used ?? 0)
+      if (usedBytes + size > QUOTA_BYTES) return { usedBytes, media: null }
+      const media = await tx.media.create({
+        data: { mime, size, bytes: new Uint8Array(0), ownerId, anonKey, name },
+        select: { id: true },
+      })
+      return { usedBytes, media }
+    })
+    const { media, usedBytes } = reservation
+    if (!media) {
       return NextResponse.json(
         {
-          error: `Uploads library is full (${(used / 1024 / 1024).toFixed(0)} of ${QUOTA_MB} MB used). Remove files from Uploads to free space.`,
+          error: `Uploads library is full (${(usedBytes / 1024 / 1024).toFixed(1)} of ${QUOTA_MB} MB used). Remove files from Uploads to free space.`,
           quotaBytes: QUOTA_BYTES,
-          usedBytes: used,
+          usedBytes,
         },
         { status: 413 },
       )
     }
-
-    const media = await db.media.create({
-      data: {
-        mime,
-        size: Math.round(size),
-        bytes: new Uint8Array(0),
-        ownerId,
-        anonKey,
-        name,
-      },
-      select: { id: true },
-    })
 
     const res = NextResponse.json({ id: media.id, chunkSize: 3 * 1024 * 1024 }, { status: 201 })
     if (!user) setAnonCookie(res, token)

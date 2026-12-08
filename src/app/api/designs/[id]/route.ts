@@ -15,11 +15,14 @@ import { getDesignProvenance, saveDesignProvenance, revalidateDesignProvenance }
 
 // Normalise incoming pages payload (accepts object or legacy JSON string)
 // into JSON for the design document column.
-function toPages(value: unknown): Prisma.InputJsonValue {
+function toPages(value: unknown): PageData[] | null {
   if (typeof value === 'string') {
-    try { return JSON.parse(value) as Prisma.InputJsonValue } catch { return [] }
+    try { value = JSON.parse(value) } catch { return null }
   }
-  return (value ?? []) as Prisma.InputJsonValue
+  if (!Array.isArray(value) || !value.every(
+    (page) => page && typeof page.id === 'string' && Array.isArray(page.elements),
+  )) return null
+  return value as PageData[]
 }
 
 function asPages(value: unknown): PageData[] {
@@ -102,9 +105,12 @@ async function __canvix_put(req: NextRequest, { params }: { params: Promise<{ id
     }
 
     const body = await req.json()
-    const data: Record<string, unknown> = {}
+    const data: Prisma.DesignUpdateInput = {}
     if (typeof body.name === 'string' && body.name.trim()) data.name = body.name.trim().slice(0, 120)
-    if (body.pages !== undefined) data.pages = toPages(body.pages)
+    const submittedPages = body.pages === undefined ? undefined : toPages(body.pages)
+    if (submittedPages === null) {
+      return NextResponse.json({ error: 'Pages must be an array of design pages.' }, { status: 400 })
+    }
     if (body.thumbnail !== undefined) data.thumbnail = typeof body.thumbnail === 'string' ? body.thumbnail : null
 
     // v0.31.2 (issue #123): Magic Resize in place changes the canvas
@@ -121,33 +127,37 @@ async function __canvix_put(req: NextRequest, { params }: { params: Promise<{ id
     if (body.height !== undefined && Number.isFinite(resizeH) && resizeH > 0) data.height = Math.round(resizeH)
 
     // ── v0.10 divergence check ──────────────────────────────────
-    const baseUpdatedAt =
-      typeof body.baseUpdatedAt === 'string' && body.baseUpdatedAt ? body.baseUpdatedAt : null
+    const baseTime = typeof body.baseUpdatedAt === 'string' ? Date.parse(body.baseUpdatedAt) : NaN
+    let current = access.design
     let mergedPages: PageData[] | null = null
-    if (baseUpdatedAt && data.pages !== undefined) {
-      const current = await db.design.findUnique({
-        where: { id },
-        select: { updatedAt: true, pages: true },
-      })
-      // normalize both timestamps to ms-precision ISO for comparison —
-      // Prisma returns Date; the client received it via JSON (ISO string)
-      const serverIso = current ? new Date(current.updatedAt).toISOString() : null
-      let baseIso: string | null = null
+    let design: typeof current | undefined
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const currentTime = current.updatedAt.getTime()
+      const diverged = Number.isFinite(baseTime) ? baseTime !== currentTime : attempt > 0
+      mergedPages = submittedPages && diverged
+        ? mergePages(asPages(current.pages), submittedPages)
+        : null
       try {
-        baseIso = new Date(baseUpdatedAt).toISOString()
-      } catch {
-        baseIso = null
-      }
-      if (serverIso && baseIso && serverIso !== baseIso) {
-        // divergent — merge their pages into ours by stamp
-        const ours = asPages(current?.pages)
-        const theirs = asPages(data.pages)
-        mergedPages = mergePages(ours, theirs)
-        data.pages = mergedPages as unknown as Prisma.InputJsonValue
+        design = await db.design.update({
+          where: { id, updatedAt: current.updatedAt, deletedAt: null, ownerId: current.ownerId },
+          data: {
+            ...data,
+            ...(submittedPages && { pages: (mergedPages ?? submittedPages) as unknown as Prisma.InputJsonValue }),
+            updatedAt: new Date(Math.max(Date.now(), currentTime + 1)),
+          },
+        })
+        break
+      } catch (error) {
+        if ((error as { code?: string }).code !== 'P2025') throw error
+        const latest = await resolveDesignAccess(req, id)
+        if (!latest) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+        if (!latest.canEdit) return NextResponse.json(NOT_YOUR_DESIGN, { status: 403 })
+        current = latest.design
       }
     }
-
-    const design = await db.design.update({ where: { id }, data })
+    if (!design) {
+      return NextResponse.json({ error: 'The design changed while saving. Retry the save.' }, { status: 409 })
+    }
 
     // ── v0.32.1 (Unified Canvix AI, review P1): provenance persistence
     // rides the design save itself ─────────────────────────────────

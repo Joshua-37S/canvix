@@ -8,7 +8,7 @@ name: CI
 #   pull_request    → fast feedback, no DB required:
 #                     npm ci → tsc --noEmit → eslint → vitest run
 #   push to main    → the same gate + the full Playwright browser suite
-#                     against a real Postgres service container, so
+#                     against a fresh SQLite database, so
 #                     nothing lands on `main` untested by e2e either.
 #   workflow_dispatch → run the whole pipeline (incl. e2e) on demand,
 #                     e.g. before cutting a release or on a risky PR.
@@ -92,26 +92,8 @@ jobs:
     # 60 s timeout + the webServer's 180 s boot budget).
     timeout-minutes: 35
 
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: canvix
-          POSTGRES_PASSWORD: canvix
-          POSTGRES_DB: canvix
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U canvix"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
-
     env:
-      # Plain local URL — db-url.ts leaves localhost alone (no SSL).
-      # db:setup applies migrations + seeds the 366-template library;
-      # playwright.config.ts boots `npm run dev` itself.
-      DATABASE_URL: postgresql://canvix:canvix@localhost:5432/canvix
+      DATABASE_URL: file:./data/ci.db
       # The suite registers several accounts by design (one per spec
       # module: d4 image-filters, clipboard, admin-console, uploads,
       # wave3…). The 5/h/IP register cap exists for public hosts —
@@ -151,8 +133,11 @@ jobs:
       - name: Install poppler-utils (vector-pdf e2e dependencies)
         run: sudo apt-get install -y --no-install-recommends poppler-utils
 
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
       - name: Set up database (migrations + template seed)
-        run: npm run db:setup
+        run: bun run db:setup
 
       - name: Run Playwright e2e suite
         run: npx playwright test
@@ -197,7 +182,7 @@ jobs:
   # docs/DOCKER.md makes. Builds the production image (multi-stage,
   # standalone) and drives the real containers:
   #
-  #   pg17 + app → migrate-on-boot → /api/health ok:true (which
+  #   SQLite volume + app → migrate-on-boot → /api/health ok:true (which
   #   asserts reachable + migrated + seeded, incl. the boot-time
   #   template sync) → register an account through the real route
   #   (scrypt + session + cookies, the full auth rail) → landing

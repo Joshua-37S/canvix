@@ -7,7 +7,7 @@
 // ─────────────────────────────────────────────────────────────
 
 import { describe, expect, it } from 'vitest'
-import { decideRestore, MAX_QUEUE, type OfflineDoc } from './offline-store'
+import { decideRestore, type OfflineDoc } from './offline-store'
 
 function doc(over: Partial<OfflineDoc> = {}): OfflineDoc {
   return {
@@ -61,7 +61,4 @@ describe('decideRestore (offline restore arbitration)', () => {
     expect(decideRestore(doc(), undefined, 1).restore).toBe(true)
   })
 
-  it('queue cap is a hard bound', () => {
-    expect(MAX_QUEUE).toBeGreaterThanOrEqual(200)
-  })
 })

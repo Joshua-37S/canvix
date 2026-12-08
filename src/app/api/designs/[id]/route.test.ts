@@ -50,6 +50,7 @@ function putReq(id: string, body: unknown) {
 
 const DESIGN_ROW = {
   id: 'd1',
+  ownerId: null,
   name: 'Repro',
   width: 800,
   height: 800,
@@ -62,13 +63,38 @@ beforeEach(() => {
   resolveDesignAccess.mockResolvedValue({ design: DESIGN_ROW, canEdit: true })
 })
 
+it('re-reads a raced revision and preserves page metadata when merging', async () => {
+  const newer = {
+    ...DESIGN_ROW,
+    updatedAt: new Date('2026-12-02T00:00:00.001Z'),
+    pages: [{ ...DESIGN_ROW.pages[0], width: 720, notes: 'Saved by the other editor', _pm: '100:0:a' }],
+  }
+  resolveDesignAccess.mockResolvedValueOnce({ design: DESIGN_ROW, canEdit: true })
+    .mockResolvedValueOnce({ design: newer, canEdit: true })
+  designUpdate.mockRejectedValueOnce({ code: 'P2025' }).mockResolvedValueOnce(newer)
+  const res = await PUT(putReq('d1', {
+    pages: DESIGN_ROW.pages, baseUpdatedAt: DESIGN_ROW.updatedAt.toISOString(),
+  }), { params: Promise.resolve({ id: 'd1' }) })
+  expect(res.status).toBe(200)
+  expect(designUpdate.mock.calls[1][0]).toMatchObject({
+    where: { updatedAt: newer.updatedAt },
+    data: { pages: [expect.objectContaining({ width: 720, notes: 'Saved by the other editor' })] },
+  })
+})
+
+it('rejects malformed legacy JSON without writing the design', async () => {
+  const res = await PUT(putReq('d1', { pages: '[broken' }), { params: Promise.resolve({ id: 'd1' }) })
+  expect(res.status).toBe(400)
+  expect(designUpdate).not.toHaveBeenCalled()
+})
+
 describe('PUT /api/designs/[id] — canvas dimensions (v0.31.2, issue #123)', () => {
   it('persists width and height in the same update as the relaid pages', async () => {
     designUpdate.mockResolvedValueOnce({ ...DESIGN_ROW, width: 1000, height: 600 })
     const res = await PUT(putReq('d1', { name: 'Repro', pages: DESIGN_ROW.pages, width: 1000, height: 600 }), { params: Promise.resolve({ id: 'd1' }) })
     expect(res.status).toBe(200)
     expect(designUpdate).toHaveBeenCalledWith({
-      where: { id: 'd1' },
+      where: { id: 'd1', updatedAt: DESIGN_ROW.updatedAt, deletedAt: null, ownerId: null },
       data: expect.objectContaining({ width: 1000, height: 600, pages: DESIGN_ROW.pages }),
     })
   })
@@ -78,7 +104,7 @@ describe('PUT /api/designs/[id] — canvas dimensions (v0.31.2, issue #123)', ()
     const res = await PUT(putReq('d1', { pages: DESIGN_ROW.pages, width: 1000.7, height: 599.2 }), { params: Promise.resolve({ id: 'd1' }) })
     expect(res.status).toBe(200)
     expect(designUpdate).toHaveBeenCalledWith({
-      where: { id: 'd1' },
+      where: { id: 'd1', updatedAt: DESIGN_ROW.updatedAt, deletedAt: null, ownerId: null },
       data: expect.objectContaining({ width: 1001, height: 599 }),
     })
   })

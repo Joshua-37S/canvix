@@ -21,6 +21,7 @@ node_modules
 /build
 /data/
 /.agent-scratch/
+/.reviews/
 
 # misc
 .DS_Store

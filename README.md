@@ -504,15 +504,19 @@ bun run start
 Open http://127.0.0.1:3000. The database defaults to `data/canvix.db`.
 The setup command applies migrations and seeds the built-in template library.
 See [SQLite and Rust/GPUI notes](RUST_GPUI_NOTES.md) for Tailscale and
-Turso configuration. The Windows, Docker and cloud deployment sections below
-describe upstream's PostgreSQL deployment.
+Turso configuration, or use the fork's [SQLite Docker setup](docs/DOCKER.md).
+The Windows and cloud deployment instructions below describe the upstream
+PostgreSQL version.
 
 
 ### Windows installer
 
 The standalone Windows package runs Canvix without Docker Desktop, GHCR, or a separate PostgreSQL installation. It bundles Node.js, PostgreSQL, the Canvix server, migrations, and templates. Download `CanvixSetup.exe` from a GitHub release for the guided installer, or `CanvixSetup.msi` for direct Windows Installer use. See [`packaging/windows/README.md`](packaging/windows/README.md) for local builds.
 
-## ☁️ Deploy — Vercel, Netlify, Cloudflare Workers, or your own box
+## Upstream Deployment Options
+
+The PostgreSQL commands in this section apply to the upstream checkout.
+For fork-built images and volumes, follow the SQLite Docker setup above.
 
 Canvix runs on **any Node host** and — since v0.9.3 — on **Cloudflare
 Workers** too, and — since v0.9.4 — on **Netlify**. Same codebase, same

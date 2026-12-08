@@ -160,31 +160,6 @@ async function getDesign(designId: string, scope: OwnerScope = null, opts: { all
   return design
 }
 
-async function saveDesign(designId: string, pages: PageData[], scope: OwnerScope = null): Promise<void> {
-  // user rail: the write is re-scoped at the DB (updateMany + ownerId)
-  // so an id swap between getDesign and save can never leak a write
-  // onto someone else's design; 0 rows updated = silently no-op.
-  const where = scope ? { id: designId, ownerId: scope.ownerId } : { id: designId }
-  await db.design.updateMany({
-    where,
-    data: {
-      pages: pages as unknown as object,
-      updatedAt: new Date(),
-    },
-  })
-  // propagate to live collaborators — the same op the collab client replays
-  await db.designEvent
-    .create({
-      data: {
-        designId,
-        actorId: AGENT_ACTOR,
-        kind: 'pages:replace',
-        payload: { kind: 'pages:replace', pages } as object,
-      },
-    })
-    .catch(() => undefined)
-}
-
 function parsePages(design: { pages: unknown }): PageData[] {
   const raw = Array.isArray(design.pages) ? design.pages : []
   return raw as PageData[]
@@ -582,7 +557,28 @@ export function buildTools(deps: ToolDeps): ToolDef[] {
     if (!pages.length) return fail('This design has no pages yet — call it once via the editor (or create_design from a template) so a page exists.')
     const result = fn(pages, design.width, design.height)
     if (!result) return fail('Nothing to change — check your arguments (page index, element id…).')
-    await saveDesign(designId, result.pages, ownerFilter ?? null)
+    try {
+      await db.$transaction([
+        db.design.update({
+          where: { id: designId, ownerId: design.ownerId, deletedAt: null, updatedAt: design.updatedAt },
+          data: {
+            pages: result.pages as unknown as object,
+            updatedAt: new Date(Math.max(Date.now(), design.updatedAt.getTime() + 1)),
+          },
+        }),
+        db.designEvent.create({
+          data: {
+            designId,
+            actorId: AGENT_ACTOR,
+            kind: 'pages:replace',
+            payload: { kind: 'pages:replace', pages: result.pages } as object,
+          },
+        }),
+      ])
+    } catch (error) {
+      if ((error as { code?: string }).code === 'P2025') return fail('The design changed. Read it again and retry the edit.')
+      throw error
+    }
     return ok({ ok: true, design_id: designId, ...result.summary })
   }
 

@@ -2,6 +2,10 @@
 # COPY . .) to what the build actually reads. Mirrors .gitignore's
 # artifacts plus Docker's own outputs.
 
+data
+.agent-scratch
+.reviews
+HANDOVER.md
 # build outputs & caches
 .next
 .open-next
@@ -23,6 +27,7 @@ coverage
 
 # node tooling local state
 node_modules
+src/generated
 npm-debug.log*
 
 # local editor / OS noise

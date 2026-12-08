@@ -14,7 +14,7 @@ const mediaDelete = vi.hoisted(() => vi.fn())
 const mediaUpdate = vi.hoisted(() => vi.fn())
 const dbMock = vi.hoisted(() => ({
   $queryRawUnsafe: queryRaw,
-  media: { delete: mediaDelete, update: mediaUpdate },
+  media: { deleteMany: mediaDelete, updateMany: mediaUpdate },
 }))
 vi.mock('@/lib/db', () => ({ db: dbMock }))
 
@@ -35,7 +35,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   getSessionUserMock.mockResolvedValue({ id: 'user-a' })
   mediaDelete.mockResolvedValue({ id: 'gone' })
-  mediaUpdate.mockResolvedValue({ id: 'kept' })
+  mediaUpdate.mockResolvedValue({ count: 1 })
 })
 
 function putReq(id: string, expectedSize: number) {
@@ -57,7 +57,7 @@ function mockFinalizeQueries(
   dupe: { id: string }[],
 ) {
   queryRaw
-    .mockResolvedValueOnce([{ len: bytes.length }]) // length check
+    .mockResolvedValueOnce([{ len: bytes.length, size: bytes.length, ...owner }]) // length check
     .mockResolvedValueOnce([{ bytes, mime: 'image/png', ...owner }]) // bytes + attribution
     .mockResolvedValueOnce(dupe) // dedupe lookup
 }
@@ -68,7 +68,7 @@ describe('PUT /api/media/[id] finalize (v0.14 D1)', () => {
     const res = await PUT(putReq('m-new', BYTES.length), { params: Promise.resolve({ id: 'm-new' }) })
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ id: 'm-old', deduplicated: true })
-    expect(mediaDelete).toHaveBeenCalledWith({ where: { id: 'm-new' } })
+    expect(mediaDelete).toHaveBeenCalledWith({ where: { id: 'm-new', ...OWNER, finalizedAt: null } })
     expect(mediaUpdate).not.toHaveBeenCalled()
   })
 
@@ -79,7 +79,7 @@ describe('PUT /api/media/[id] finalize (v0.14 D1)', () => {
     expect(await res.json()).toEqual({ id: 'm-new' })
     expect(mediaDelete).not.toHaveBeenCalled()
     const arg = mediaUpdate.mock.calls[0][0]
-    expect(arg.where).toEqual({ id: 'm-new' })
+    expect(arg.where).toEqual({ id: 'm-new', ...OWNER, size: BYTES.length, finalizedAt: null })
     expect(arg.data.keepInLibrary).toBe(true)
     // sha256 of 'pngbytes' — proving the hash covers the actual bytes
     expect(arg.data.contentHash).toBe(createHash('sha256').update(BYTES).digest('hex'))
@@ -98,7 +98,7 @@ describe('PUT /api/media/[id] finalize (v0.14 D1)', () => {
   })
 
   it('length mismatch is a 409 before any dedupe work', async () => {
-    queryRaw.mockResolvedValueOnce([{ len: 3 }])
+    queryRaw.mockResolvedValueOnce([{ len: 3, size: 999, ...OWNER }])
     const res = await PUT(putReq('m-new', 999), { params: Promise.resolve({ id: 'm-new' }) })
     expect(res.status).toBe(409)
     expect(queryRaw).toHaveBeenCalledTimes(1)

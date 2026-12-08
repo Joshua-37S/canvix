@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { databaseUrl } from '@/lib/database-location'
+import { databaseConfig } from '@/lib/database-location'
 import { APP_VERSION, APP_BUILD_COMMIT, APP_BUILD_TIME } from '@/lib/observability'
 import { withLogging } from '@/lib/observability'
 
@@ -16,21 +16,19 @@ import { withLogging } from '@/lib/observability'
 // as they were. v1's shape is otherwise unchanged (additive `v`).
 
 const REQUIRED_TABLES = [
-  'Design',
-  'DesignVersion',
-  'Template',
-  'DesignEvent',
-  'Presence',
-  'Comment',
-  'AIUsage',
-  // v0.9: accounts
-  'User',
-  'Session',
-] as const
+  'AIUsage', 'ApiKey', 'AppConfig', 'BrandKitRecord', 'Comment', 'DailyActive',
+  'Design', 'DesignAgentRun', 'DesignEvent', 'DesignProvenance', 'DesignVersion',
+  'Folder', 'Media', 'PluginAsset', 'PluginInstall', 'Presence', 'Session',
+  'Template', 'TrafficStat', 'User', 'UserAIProvider', 'UserTemplate',
+]
+const SEQUENCE_TABLES = ['DesignEvent', 'TrafficStat', 'DailyActive']
 
 async function __canvix_get(req: NextRequest) {
-  const url = databaseUrl()
-  const database = { kind: url.startsWith('file:') ? 'sqlite' : 'turso' }
+  const { url, syncUrl } = databaseConfig()
+  const database = { kind: syncUrl ? 'libsql-replica' : url.startsWith('file:') ? 'sqlite' : 'turso' }
+  const setup = database.kind === 'sqlite'
+    ? 'Run bun run db:setup to apply migrations and seed templates.'
+    : 'Apply the checked-in migrations and seed on the Turso primary, then allow the replica to catch up.'
   const wantsV2 = req.nextUrl.searchParams.get('v') === '2'
 
   const probeStart = Date.now()
@@ -51,19 +49,24 @@ async function __canvix_get(req: NextRequest) {
   const dbLatencyMs = Date.now() - probeStart
 
   // Check for the app tables on both local SQLite and remote Turso.
-  const rows = await db.$queryRaw<{ table_name: string }[]>`
-    SELECT name AS table_name FROM sqlite_schema WHERE type = 'table'
+  const rows = await db.$queryRaw<{ table_name: string; sql: string | null }[]>`
+    SELECT name AS table_name, sql FROM sqlite_schema WHERE type = 'table'
   `
-  const present = new Set(rows.map((r) => r.table_name))
+  const present = new Map(rows.map((r) => [r.table_name, r.sql]))
   const missing = REQUIRED_TABLES.filter((t) => !present.has(t))
-  if (missing.length) {
+  const invalidSequences = SEQUENCE_TABLES.filter(
+    (t) => present.has(t) && !/\bINTEGER\b[^,\n]*\bPRIMARY KEY AUTOINCREMENT\b/i.test(present.get(t) ?? ''),
+  )
+  if (missing.length || invalidSequences.length) {
     return NextResponse.json(
       {
         ok: false,
         step: 'migrate',
         database,
-        error: `Missing tables: ${missing.join(', ')}`,
-        fix: 'Run  bun run db:setup  (applies migrations + seeds the template library).',
+        error: missing.length
+          ? `Missing tables: ${missing.join(', ')}`
+          : `Invalid sequence keys: ${invalidSequences.join(', ')}`,
+        fix: setup,
       },
       { status: 503 }
     )
@@ -81,7 +84,7 @@ async function __canvix_get(req: NextRequest) {
         step: 'seed',
         database,
         error: 'Template table is empty',
-        fix: 'Run  bun run db:seed  to load the built-in template library.',
+        fix: database.kind === 'libsql-replica' ? setup : 'Run bun run db:seed to load the built-in template library.',
       },
       { status: 503 }
     )

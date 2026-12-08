@@ -42,8 +42,7 @@ export interface QueuedEnvelope {
   op: Record<string, unknown>
 }
 
-/** hard caps — a runaway offline session must not wedge the browser */
-export const MAX_QUEUE = 500
+/** Bound document size independently of the unacknowledged op queue. */
 export const MAX_DOC_PAGES = 200
 
 function openDb(): Promise<IDBDatabase | null> {
@@ -74,7 +73,7 @@ function tx<T>(store: string, mode: IDBTransactionMode, run: (s: IDBObjectStore)
         try {
           const t = db.transaction(store, mode)
           const req = run(t.objectStore(store)) as IDBRequest<T>
-          req.onsuccess = () => resolve(req.result)
+          t.oncomplete = () => resolve(req.result)
           req.onerror = () => resolve(null)
           t.onabort = () => resolve(null)
         } catch {
@@ -101,7 +100,7 @@ export async function getDoc(designId: string): Promise<OfflineDoc | null> {
 
 export async function putQueue(designId: string, queue: QueuedEnvelope[]): Promise<boolean> {
   const r = await tx<unknown>(QUEUES, 'readwrite', (s) =>
-    s.put({ designId, queue: queue.slice(0, MAX_QUEUE) }),
+    s.put({ designId, queue }),
   )
   return r !== null
 }

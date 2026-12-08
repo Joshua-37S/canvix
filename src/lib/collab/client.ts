@@ -3,7 +3,6 @@
 import type { Collaborator, CollabOp, CollabStatus, DesignEventRow, OpEnvelope, StreamFrame } from './protocol'
 import { getClock } from './hlc'
 import {
-  MAX_QUEUE,
   getQueue as loadPersistedQueue,
   putQueue as persistQueue,
 } from './offline-store'
@@ -37,6 +36,9 @@ export class CollabSession {
   lastSeq = 0
 
   private queue: OpEnvelope[] = []
+  private inFlight = 0
+  private restoringQueue = true
+  private retryAt = 0
   private flushTimer: ReturnType<typeof setInterval> | null = null
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null
   private es: EventSource | null = null
@@ -82,6 +84,7 @@ export class CollabSession {
   private onOffline = () => this.setStatus('offline')
   private onOnline = () => {
     if (this.disposed) return
+    this.retryAt = 0
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
@@ -110,15 +113,19 @@ export class CollabSession {
     if (!this.booted) {
       this.booted = true
       void loadPersistedQueue(this.designId).then((restored) => {
-        if (this.disposed) return
         if (restored.length) {
           // persisted ops are older than anything typed this session —
           // front of the queue, flushed first
-          this.queue = [...restored, ...this.queue].slice(0, MAX_QUEUE) as OpEnvelope[]
-          this.scheduleQueuePersist()
-          void this.flush()
+          this.queue = [...restored, ...this.queue] as OpEnvelope[]
+        }
+        this.restoringQueue = false
+        if (this.disposed) {
+          if (this.queue.length) void this.persistPendingQueue()
+          return
         }
         this.onQueueDepth?.(this.queue.length)
+        this.scheduleQueuePersist()
+        void this.flush()
       })
     }
   }
@@ -134,8 +141,8 @@ export class CollabSession {
       window.removeEventListener('offline', this.onOffline)
       window.removeEventListener('online', this.onOnline)
     }
-    // v0.10: flush what we can one last time, then durably persist the rest
-    void this.flush().finally(() => this.scheduleQueuePersist(0))
+    // Include the in-flight batch until the server acknowledges it.
+    if (!this.restoringQueue) void this.persistPendingQueue()
     this.es?.close()
     this.es = null
   }
@@ -236,7 +243,7 @@ export class CollabSession {
     const hlc = getClock(this.pid).nowHlc()
     // coalesce consecutive elements:update patches for the same ids (drags/typing) —
     // keeps the event log small and the fan-out cheap
-    if (op.kind === 'elements:update') {
+    if (op.kind === 'elements:update' && this.queue.length > this.inFlight) {
       const last = this.queue[this.queue.length - 1]
       if (last && last.op.kind === 'elements:update') {
         const prev = last.op
@@ -247,12 +254,12 @@ export class CollabSession {
         ) {
           last.op = { kind: 'elements:update', pageId: prev.pageId, ids: prev.ids, patch: { ...prev.patch, ...op.patch } }
           last.hlc = hlc
+          this.scheduleQueuePersist()
           return
         }
       }
     }
     this.queue.push({ eventId, hlc, op })
-    if (this.queue.length > MAX_QUEUE) this.queue = this.queue.slice(-MAX_QUEUE)
     this.onQueueDepth?.(this.queue.length)
     this.scheduleQueuePersist()
     if (this.queue.length >= 20) void this.flush()
@@ -260,47 +267,49 @@ export class CollabSession {
 
   /** debounced durable persist of the pending queue (offline survival) */
   private scheduleQueuePersist(delay = 500) {
-    if (this.persistTimer) return
+    if (this.restoringQueue || this.persistTimer) return
     this.persistTimer = setTimeout(() => {
       this.persistTimer = null
-      void persistQueue(
-        this.designId,
-        this.queue as unknown as Array<{ eventId: string; hlc?: string; op: Record<string, unknown> }>,
-      )
+      void this.persistPendingQueue()
     }, delay)
   }
 
+  private persistPendingQueue() {
+    return persistQueue(
+      this.designId,
+      this.queue as unknown as Array<{ eventId: string; hlc?: string; op: Record<string, unknown> }>,
+    )
+  }
+
   private async flush() {
-    if (!this.queue.length) return
-    const batch = this.queue.splice(0, 20)
+    if (this.disposed || this.restoringQueue || this.inFlight || !this.queue.length || Date.now() < this.retryAt) return
+    const batch = this.queue.slice(0, 20)
+    this.inFlight = batch.length
     try {
       const res = await fetch(`/api/collab/${encodeURIComponent(this.designId)}/events`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pid: this.pid, name: this.name, color: this.color, events: batch }),
       })
+      if (this.disposed) return
       if (res.ok) {
+        const receipt: { ok?: boolean; rejected?: unknown[] } = await res.json()
+        if (!receipt.ok || !Array.isArray(receipt.rejected)) throw new Error('Missing event receipt')
+        if (this.disposed) return
+        const rejected = new Set(receipt.rejected)
+        this.queue.splice(0, batch.length, ...batch.filter((event) => rejected.has(event.eventId)))
+        if (rejected.size) this.retryAt = Date.now() + 2_000
         this.onQueueDepth?.(this.queue.length)
         this.scheduleQueuePersist(100)
-      } else if (res.status === 403 || res.status === 404 || res.status === 503) {
-        // v0.11.8: 403 = this tab has no write authority on this design
-        // (owned by another account) — drop the queue like 404/503 instead
-        // of retrying forever; the local editor keeps working. Design gone
-        // (404) / db down (503) — same treatment.
-        this.queue = []
-        this.onQueueDepth?.(0)
-        this.scheduleQueuePersist(0)
       } else {
-        // transient server error — keep the batch for the next tick
-        this.queue = [...batch, ...this.queue].slice(0, MAX_QUEUE)
+        // Unacknowledged operations stay available locally, including when
+        // the server is temporarily down or the account has lost access.
+        this.retryAt = Date.now() + (res.status === 403 || res.status === 404 ? 15_000 : 2_000)
       }
     } catch {
-      // v0.10: OFFLINE — retain the batch at the front of the queue; the
-      // next tick retries. Editing continues and nothing is dropped while
-      // the network is down (bounded by MAX_QUEUE; queue + doc also persist).
-      this.queue = [...batch, ...this.queue].slice(0, MAX_QUEUE)
-      this.onQueueDepth?.(this.queue.length)
-      this.scheduleQueuePersist(0)
+      this.retryAt = Date.now() + 2_000
+    } finally {
+      this.inFlight = 0
     }
   }
 

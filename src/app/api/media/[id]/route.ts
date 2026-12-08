@@ -80,13 +80,17 @@ async function __canvix_patch(req: NextRequest, { params }: { params: Promise<{ 
     // offset-guarded append: the UPDATE only lands when the stored length
     // matches — a replayed/racing chunk is rejected instead of interleaved
     const updated = await db.$executeRawUnsafe(
-      `UPDATE "Media" SET bytes = CAST(bytes || ?1 AS BLOB) WHERE id = ?2 AND "finalizedAt" IS NULL AND length(bytes) = ?3`,
+      `UPDATE "Media" SET bytes = CAST(bytes || ?1 AS BLOB)
+       WHERE id = ?2 AND "finalizedAt" IS NULL AND length(bytes) = ?3
+         AND ?3 + length(?1) <= size AND "ownerId" IS ?4 AND "anonKey" IS ?5`,
       new Uint8Array(chunk),
       id,
       Math.round(offset),
+      ownerRows[0].ownerId,
+      ownerRows[0].anonKey,
     )
     if (updated === 0) {
-      return NextResponse.json({ error: 'Offset mismatch — restart the upload.' }, { status: 409 })
+      return NextResponse.json({ error: 'Chunk offset or reserved size mismatch.' }, { status: 409 })
     }
     const len = await db.$queryRawUnsafe<{ len: number }[]>(
       `SELECT length(bytes) AS len FROM "Media" WHERE id = ?1`,
@@ -106,20 +110,24 @@ async function __canvix_put(req: NextRequest, { params }: { params: Promise<{ id
   try {
     const body = (await req.json().catch(() => ({}))) as { expectedSize?: unknown }
     const expected = Number(body.expectedSize)
-    if (!Number.isFinite(expected) || expected <= 0) {
+    if (!Number.isSafeInteger(expected) || expected <= 0) {
       return NextResponse.json({ error: 'Bad expectedSize.' }, { status: 400 })
     }
-    const rows = await db.$queryRawUnsafe<{ len: number }[]>(
-      `SELECT length(bytes) AS len FROM "Media" WHERE id = ?1 AND "finalizedAt" IS NULL`,
+    const [upload] = await db.$queryRawUnsafe<{
+      len: number; size: number; ownerId: string | null; anonKey: string | null; finalizedAt: Date | null
+    }[]>(
+      `SELECT length(bytes) AS len, size, "ownerId", "anonKey", "finalizedAt" FROM "Media" WHERE id = ?1`,
       id,
     )
-    if (!rows.length) return NextResponse.json({ error: 'Not found or already finalized.' }, { status: 404 })
-    if (Number(rows[0].len) !== Math.round(expected)) {
+    const caller = await callerAttribution(req)
+    if (!upload || !attributionMatches(caller, upload)) return NextResponse.json({ error: 'Not found.' }, { status: 404 })
+    if (Number(upload.len) !== expected || Number(upload.size) !== expected) {
       return NextResponse.json(
-        { error: `Upload incomplete (${rows[0].len}/${Math.round(expected)} bytes).` },
+        { error: 'Upload length does not match the reserved size.' },
         { status: 409 },
       )
     }
+    if (upload.finalizedAt) return NextResponse.json({ id })
     // v0.14 (D1): finalize = hash the bytes, dedupe within the SAME
     // attribution (account or anon cookie — never across accounts, so
     // one user's uploads can't be probed through another's), then keep
@@ -134,7 +142,7 @@ async function __canvix_put(req: NextRequest, { params }: { params: Promise<{ id
     const { ownerId, anonKey } = byteRows[0]!
 
     // v0.31: only the row's owner may finalize — flat 404, no oracle.
-    if (!attributionMatches(await callerAttribution(req), { ownerId, anonKey })) {
+    if (!attributionMatches(caller, { ownerId, anonKey })) {
       return NextResponse.json({ error: 'Not found or already finalized.' }, { status: 404 })
     }
 
@@ -165,14 +173,17 @@ async function __canvix_put(req: NextRequest, { params }: { params: Promise<{ id
     if (dupe.length) {
       // identical bytes already in this attribution's library — the new
       // row is redundant: point the caller at the old id and drop it
-      await db.media.delete({ where: { id } }).catch(() => { /* already gone */ })
+      await db.media.deleteMany({ where: { id, ownerId, anonKey, finalizedAt: null } })
       return NextResponse.json({ id: dupe[0].id, deduplicated: true })
     }
 
-    await db.media.update({
-      where: { id },
+    const finalized = await db.media.updateMany({
+      where: { id, size: expected, ownerId, anonKey, finalizedAt: null },
       data: { finalizedAt: new Date(), contentHash, keepInLibrary: true },
     })
+    if (!finalized.count) {
+      return NextResponse.json({ error: 'Upload changed during finalization. Retry to check its status.' }, { status: 409 })
+    }
     return NextResponse.json({ id })
   } catch (error) {
     console.error('[media/finalize] failed', error)
@@ -193,14 +204,19 @@ async function __canvix_put(req: NextRequest, { params }: { params: Promise<{ id
 async function __canvix_get(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   try {
-    const rows = await db.$queryRawUnsafe<{ bytes: Uint8Array; mime: string }[]>(
-      `SELECT bytes, mime FROM "Media" WHERE id = ?1 AND "finalizedAt" IS NOT NULL`,
-      id,
-    )
+    const range = req.headers.get('range')
+    const rows = range
+      ? await db.$queryRawUnsafe<{ bytes: Uint8Array; mime: string; total: number }[]>(
+          `SELECT substr(bytes, 1, 64) AS bytes, mime, length(bytes) AS total
+           FROM "Media" WHERE id = ?1 AND "finalizedAt" IS NOT NULL`, id,
+        )
+      : await db.$queryRawUnsafe<{ bytes: Uint8Array; mime: string; total?: number }[]>(
+          `SELECT bytes, mime FROM "Media" WHERE id = ?1 AND "finalizedAt" IS NOT NULL`, id,
+        )
     if (!rows.length) return new Response('Not found', { status: 404 })
     const buf = rows[0].bytes
     const storedMime = rows[0].mime || 'application/octet-stream'
-    const total = buf.length
+    const total = Number(rows[0].total ?? buf.length)
 
     // inline only what the bytes prove to be; everything else is an
     // opaque download — belt-and-braces for rows predating the
@@ -211,14 +227,18 @@ async function __canvix_get(req: NextRequest, { params }: { params: Promise<{ id
       ? MEDIA_SECURITY_HEADERS
       : { ...MEDIA_SECURITY_HEADERS, 'Content-Disposition': 'attachment' }
 
-    const range = req.headers.get('range')
     if (range) {
-      const m = /bytes=(\d*)-(\d*)/.exec(range)
-      if (m) {
-        const start = m[1] ? Number(m[1]) : 0
-        const end = m[2] ? Math.min(Number(m[2]), total - 1) : total - 1
+      const m = /^bytes=(\d*)-(\d*)$/.exec(range)
+      if (m && (m[1] || m[2])) {
+        const start = m[1] ? Number(m[1]) : Math.max(0, total - Number(m[2]))
+        const end = m[1] && m[2] ? Math.min(Number(m[2]), total - 1) : total - 1
         if (Number.isFinite(start) && start <= end && start < total) {
-          const slice = buf.subarray(start, end + 1)
+          const [part] = await db.$queryRawUnsafe<{ bytes: Uint8Array }[]>(
+            `SELECT substr(bytes, ?2, ?3) AS bytes FROM "Media" WHERE id = ?1 AND "finalizedAt" IS NOT NULL`,
+            id, start + 1, end - start + 1,
+          )
+          if (!part) return new Response('Not found', { status: 404 })
+          const slice = part.bytes
           return new Response(new Uint8Array(slice), {
             status: 206,
             headers: {

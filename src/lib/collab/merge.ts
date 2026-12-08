@@ -159,8 +159,11 @@ export function mergePages(ours: PageData[], theirs: PageData[]): PageData[] {
       their.tombstones ?? {},
     )
     const meta = mergePageMeta(page, their)
-    const merged: PageData = { id: page.id, ...meta, elements }
-    if (Object.keys(tombstones).length) merged.tombstones = tombstones
+    // Keep fields added by newer clients, choosing the stamped winner for
+    // overlaps. The element and deletion histories have their own merge.
+    const fields = compareHlc(their._pm, page._pm) > 0 ? { ...page, ...their } : { ...their, ...page }
+    const merged: PageData = { ...fields, ...meta, elements }
+    merged.tombstones = Object.keys(tombstones).length ? tombstones : undefined
     out.push(merged)
   }
   for (const page of theirs) {

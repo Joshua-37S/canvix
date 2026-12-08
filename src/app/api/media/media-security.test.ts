@@ -15,12 +15,12 @@ const queryRaw = vi.hoisted(() => vi.fn())
 const executeRaw = vi.hoisted(() => vi.fn())
 const mediaCreate = vi.hoisted(() => vi.fn())
 const mediaUpdate = vi.hoisted(() => vi.fn())
-const mediaDelete = vi.hoisted(() => vi.fn())
 const mediaDeleteMany = vi.hoisted(() => vi.fn())
 const dbMock = vi.hoisted(() => ({
   $queryRawUnsafe: queryRaw,
+  $transaction: (run: (tx: unknown) => unknown) => run({ $queryRawUnsafe: queryRaw, media: { create: mediaCreate } }),
   $executeRawUnsafe: executeRaw,
-  media: { create: mediaCreate, update: mediaUpdate, delete: mediaDelete, deleteMany: mediaDeleteMany },
+  media: { create: mediaCreate, updateMany: mediaUpdate, deleteMany: mediaDeleteMany },
 }))
 vi.mock('@/lib/db', () => ({ db: dbMock }))
 vi.mock('@/lib/observability', () => ({
@@ -48,8 +48,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   getSessionUserMock.mockResolvedValue(null)
   mediaCreate.mockResolvedValue({ id: 'm-new' })
+  mediaUpdate.mockResolvedValue({ count: 1 })
   mediaUpdate.mockResolvedValue({ id: 'm-new' })
-  mediaDelete.mockResolvedValue({ id: 'gone' })
   mediaDeleteMany.mockResolvedValue(0)
 })
 
@@ -159,18 +159,18 @@ describe('PATCH /api/media/[id] — ownership (CWE-79 fix)', () => {
 describe('PUT /api/media/[id] — finalize (CWE-79 fix)', () => {
   it('rejects SVG bytes smuggled under an allowed mime — the PoC upload', async () => {
     queryRaw
-      .mockResolvedValueOnce([{ len: SVG_POC.length }])
+      .mockResolvedValueOnce([{ ...row(), len: SVG_POC.length, size: SVG_POC.length }])
       .mockResolvedValueOnce([row({ bytes: SVG_POC })])
     const res = await PUT(putFinalize('m-new', SVG_POC.length, `canvix_anon=${ANON}`),
       { params: Promise.resolve({ id: 'm-new' }) })
     expect(res.status).toBe(415)
     expect(mediaUpdate).not.toHaveBeenCalled()
-    expect(mediaDelete).not.toHaveBeenCalled()
+    expect(mediaDeleteMany).not.toHaveBeenCalled()
   })
 
   it('rejects a legacy-shaped row (mime image/svg+xml) even from its owner', async () => {
     queryRaw
-      .mockResolvedValueOnce([{ len: SVG_POC.length }])
+      .mockResolvedValueOnce([{ ...row(), len: SVG_POC.length, size: SVG_POC.length }])
       .mockResolvedValueOnce([row({ bytes: SVG_POC, mime: 'image/svg+xml' })])
     const res = await PUT(putFinalize('m-new', SVG_POC.length, `canvix_anon=${ANON}`),
       { params: Promise.resolve({ id: 'm-new' }) })
@@ -180,8 +180,7 @@ describe('PUT /api/media/[id] — finalize (CWE-79 fix)', () => {
 
   it('404s a non-owner before reading bytes or hashing', async () => {
     queryRaw
-      .mockResolvedValueOnce([{ len: PNG.length }])
-      .mockResolvedValueOnce([row({ ownerId: 'user-a', anonKey: null })])
+      .mockResolvedValueOnce([{ ...row({ ownerId: 'user-a', anonKey: null }), len: PNG.length, size: PNG.length }])
     const res = await PUT(putFinalize('m-new', PNG.length, `canvix_anon=${ANON}`),
       { params: Promise.resolve({ id: 'm-new' }) })
     expect(res.status).toBe(404)
@@ -190,14 +189,14 @@ describe('PUT /api/media/[id] — finalize (CWE-79 fix)', () => {
 
   it('finalizes a verified PNG for its owner', async () => {
     queryRaw
-      .mockResolvedValueOnce([{ len: PNG.length }])
+      .mockResolvedValueOnce([{ ...row(), len: PNG.length, size: PNG.length }])
       .mockResolvedValueOnce([row()])
       .mockResolvedValueOnce([]) // no dupe
     const res = await PUT(putFinalize('m-new', PNG.length, `canvix_anon=${ANON}`),
       { params: Promise.resolve({ id: 'm-new' }) })
     expect(res.status).toBe(200)
     expect(mediaUpdate).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'm-new' }, data: expect.objectContaining({ keepInLibrary: true }) }),
+      expect.objectContaining({ where: expect.objectContaining({ id: 'm-new', size: PNG.length, finalizedAt: null }), data: expect.objectContaining({ keepInLibrary: true }) }),
     )
   })
 })
@@ -244,7 +243,9 @@ describe('GET /api/media/[id] — stream hardening (CWE-79 fix)', () => {
   })
 
   it('Range requests carry the same hardening (206 path)', async () => {
-    queryRaw.mockResolvedValue([{ bytes: SVG_POC, mime: 'image/svg+xml' }])
+    queryRaw
+      .mockResolvedValueOnce([{ bytes: SVG_POC.subarray(0, 64), mime: 'image/svg+xml', total: SVG_POC.length }])
+      .mockResolvedValueOnce([{ bytes: SVG_POC.subarray(0, 10) }])
     const res = await GET(getMedia('m-evil', 'bytes=0-9'), { params: Promise.resolve({ id: 'm-evil' }) })
     expect(res.status).toBe(206)
     expect(res.headers.get('content-type')).toBe('application/octet-stream')

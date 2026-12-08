@@ -11,3 +11,8 @@
 - SQLite generates sequence IDs only for `INTEGER PRIMARY KEY`. Prisma's
   `BigInt @id @default(autoincrement())` emitted `BIGINT PRIMARY KEY`.
   Editor acceptance caught the failed event and activity writes.
+- An HTTP 503 is an unacknowledged write. Keep queued operations for retry
+  and keep in-flight operations in the IndexedDB snapshot until acknowledgement.
+- A standalone process can start without a working storage driver. Deno
+  passed process startup after CommonJS detection, then failed the SQLite
+  health probe because libSQL resolved its web client.

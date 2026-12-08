@@ -1,72 +1,15 @@
 # syntax=docker/dockerfile:1
-# ─────────────────────────────────────────────────────────────────
-# Canvix — Docker image (WP1: deployment & API trust)
-#
-# WHAT YOU GET
-#   A single-image, two-container self-host: this app image plus any
-#   Postgres 17 (docker-compose.yml wires both). One command, no
-#   Node toolchain on the host, no build step for the operator.
-#
-#   docker compose up -d     → app on http://localhost:3000,
-#                              migrations applied automatically on
-#                              boot, template library syncing itself
-#                              from code (no seed step)
-#
-# SHAPE (multi-stage, three stages)
-#
-#   deps     — npm ci (the lockfile is the contract). postinstall
-#              runs `prisma generate` + scripts/patch-prisma-wasm.mjs
-#              exactly like a contributor machine, so the generated
-#              client and the patched runtime land here.
-#
-#   builder  — `npm run build` (next build + the standalone copy
-#              steps in scripts/build.mjs, which already place
-#              .next/static and public/ inside .next/standalone).
-#              Docker is just another consumer of the artifact
-#              every self-hosted Node deploy already uses.
-#
-#   runner   — node:22-slim (bookworm) + only what the server needs:
-#              the standalone tree (server.js, traced node_modules —
-#              sharp, pg, @prisma/client + wasm), the prisma/ dir
-#              (schema + migrations) and a small /opt/migrate
-#              toolchain for `prisma migrate deploy` at boot. No
-#              build toolchain, no devDependencies, no bundler.
-#
-# WHY THE PRISMA SPLIT WORKS
-#   The app is rust-free (engineType="client": the generated client
-#   compiles queries to WASM at runtime — prisma/schema.prisma).
-#   Only `prisma migrate deploy` runs a native binary (the
-#   schema-engine, ~40 MB, prebuilt per arch for x64
-#   (debian-openssl-3.0.x) and aarch64
-#   (linux-arm64-openssl-3.0.x)), and only at boot. So the runner
-#   carries exactly one native piece: the migration engine.
-#
-# BASE IMAGE
-#   node:22-slim bookworm: Prisma ships the schema-engine for both
-#   arches' bookworm targets; slim keeps the glibc + openssl 3 the
-#   binary needs (the openssl CLI package is installed in the
-#   runner so Prisma's own detection picks the right one per arch —
-#   issue #99). The CI wall (lint-unit, e2e) runs Node 22 — the
-#   runner matches the tested version.
-# ─────────────────────────────────────────────────────────────────
+# Build the standalone Next server for the container architecture and
+# package the SQLite migration runner alongside it.
 
-# ── 1. deps ───────────────────────────────────────────────────────
 FROM node:22-slim AS deps
 WORKDIR /app
 
-# postinstall needs these: `prisma generate` reads prisma/schema.
-# prisma, patch-prisma-wasm.mjs patches what it generates. Anything
-# else in the context would just bust the layer cache.
+# Generate Prisma from the schema before copying application source.
 COPY package.json package-lock.json ./
 COPY prisma/schema.prisma prisma/schema.prisma
-COPY scripts/patch-prisma-wasm.mjs scripts/patch-prisma-wasm.mjs
 RUN npm ci --no-audit --no-fund \
- # fail LOUDLY if the generated client / wasm patch did not land —
- # a silently skipped postinstall must be a build error here, not a
- # runtime 500 on every DB route
- && test -f src/generated/prisma/internal/class.ts \
- && grep -q "WebAssembly.compile" src/generated/prisma/internal/class.ts \
- || (echo "✗ prisma generate / wasm patch did not run — is postinstall intact?" && exit 1)
+ && test -f src/generated/prisma/internal/class.ts
 
 # ── 2. builder ────────────────────────────────────────────────────
 FROM node:22-slim AS builder
@@ -101,8 +44,7 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends dumb-init curl ca-certificates openssl \
  && rm -rf /var/lib/apt/lists/*
 
-# Non-root. The app persists everything to Postgres (media included:
-# bytea columns, not files), so /app needs no writable subvolume.
+# Keep the database directory owned by the non-root service account.
 RUN groupadd --system --gid 1001 canvix \
  && useradd --system --uid 1001 --gid canvix canvix
 
@@ -147,7 +89,8 @@ RUN mkdir -p /opt/migrate \
 # CLI from /opt/migrate/node_modules/.bin/prisma
 COPY --chown=canvix:canvix prisma ./prisma
 COPY --chown=canvix:canvix docker-entrypoint.sh ./docker-entrypoint.sh
-RUN chmod +x docker-entrypoint.sh
+RUN chmod +x docker-entrypoint.sh \
+ && install -d -o canvix -g canvix -m 0700 /app/data
 
 # The standalone server binds process.env.HOSTNAME || 0.0.0.0 — but
 # Docker sets HOSTNAME to the container id, which server.js would try

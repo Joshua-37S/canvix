@@ -27,10 +27,10 @@
 #                 file reads CANVIX_PORT; this script exports it.
 #
 # Covers the full boot contract, not just "the port answers":
-#   1.  postgres 17 healthy + app healthy (compose --wait)
+#   1.  app healthy with a persistent SQLite volume (compose --wait)
 #   2.  migrate-on-boot applied every migration to the fresh database
 #   3.  the 366-template library synced itself from code on boot
-#   4.  /api/health?v=2 JSON: ok, remote db "db", counts, templates
+#   4.  /api/health?v=2 JSON: ok, SQLite, counts, templates
 #   5.  /api/auth/register creates an account (201) through the real
 #       route — CSRF same-origin check included
 #   6.  the issued session cookie authenticates /api/auth/me (200)
@@ -58,80 +58,25 @@ SMOKE_PASS="ci-smoke-passphrase-1"
 PROJECT="canvix-smoke-$$"
 COMPOSE="docker compose -p $PROJECT"
 
-# --prebuilt: run the PREBUILT install path — the committed
-# docker-compose.prebuilt.yml, the app image given by CANVIX_IMAGE
-# (default ghcr.io/mir-ashiq/canvix:latest). This is the exact file
-# a self-hoster downloads, so the release pipeline uses this mode to
-# prove the documented install path, not just the image.
-PREBUILT=0
-if [ "${1:-}" = "--prebuilt" ]; then
-  PREBUILT=1
-  : "${CANVIX_IMAGE:=ghcr.io/mir-ashiq/canvix:latest}"
+# A release image and the explicit prebuilt install use the same Compose file.
+if [ "${1:-}" = "--prebuilt" ] || [ -n "${IMAGE:-}" ]; then
+  export CANVIX_IMAGE="${IMAGE:-${CANVIX_IMAGE:?set CANVIX_IMAGE}}"
   IMAGE="$CANVIX_IMAGE"
+  COMPOSE="$COMPOSE -f docker-compose.prebuilt.yml"
 fi
+COMPOSE_BASE="$COMPOSE"
 
 cleanup() {
   rc=$?
   if [ "$rc" -ne 0 ]; then
     echo "::group::container logs (failure)"
-    # .env must exist for ANY compose command (required-variable
-    # interpolation) — re-create it if an early step died first
-    [ -f .env ] || echo "POSTGRES_PASSWORD=ci-smoke-password" > .env
-    $COMPOSE_BASE logs --no-color db app 2>&1 | tail -n 400 || true
+    $COMPOSE_BASE logs --no-color app 2>&1 | tail -n 400 || true
     echo "::endgroup::"
   fi
-  # guaranteed teardown regardless of outcome: -v drops the db volume
   $COMPOSE_BASE down -v --remove-orphans >/dev/null 2>&1 || true
   exit "$rc"
 }
 trap cleanup EXIT INT TERM
-
-# the compose invocation, chosen once: the prebuilt file for
-# --prebuilt, the build file + image override for IMAGE=, plain
-# docker-compose.yml otherwise
-if [ "$PREBUILT" = "1" ]; then
-  COMPOSE_BASE="docker compose -p $PROJECT -f docker-compose.prebuilt.yml"
-  COMPOSE="$COMPOSE_BASE"
-elif [ -n "${IMAGE:-}" ]; then
-  COMPOSE_BASE="docker compose -p $PROJECT -f docker-compose.yml -f docker-compose.smoke-override.yml"
-  COMPOSE="$COMPOSE_BASE"
-else
-  COMPOSE_BASE="docker compose -p $PROJECT"
-  COMPOSE="$COMPOSE_BASE"
-fi
-
-echo "::group::prepare .env (POSTGRES_PASSWORD is the only required var)"
-# Compose's ${VAR:?msg} interpolation fires on EVERY compose command —
-# `build` included — so the .env must exist before any of them.
-# An existing .env is preserved (its POSTGRES_PASSWORD is reused) so
-# operators can run this against their own stack config; the values
-# this script needs are asserted below.
-if [ ! -f .env ]; then
-  echo "POSTGRES_PASSWORD=ci-smoke-password" > .env
-fi
-if [ "$PREBUILT" = "1" ]; then
-  # the prebuilt file reads CANVIX_IMAGE from the env file too —
-  # pin it there so every compose command sees the same image
-  if grep -qE '^CANVIX_IMAGE=' .env; then
-    sed -i.bak "s|^CANVIX_IMAGE=.*|CANVIX_IMAGE=$CANVIX_IMAGE|" .env && rm -f .env.bak
-  else
-    echo "CANVIX_IMAGE=$CANVIX_IMAGE" >> .env
-  fi
-  echo "smoke-testing the prebuilt install path: $CANVIX_IMAGE"
-elif [ -n "${IMAGE:-}" ]; then
-  # prebuilt-image path against the build compose: the app service
-  # runs IMAGE instead of building. The override file is the
-  # compose-native way to swap `build:` for `image:` without
-  # touching the checked-in compose.
-  cat > docker-compose.smoke-override.yml <<YAML
-services:
-  app:
-    image: ${IMAGE}
-    build: !reset null
-YAML
-  echo "smoke-testing prebuilt image: $IMAGE"
-fi
-echo "::endgroup::"
 
 echo "::group::arch check: the image really runs ${EXPECT_ARCH:-<any>}"
 if [ -n "${EXPECT_ARCH:-}" ]; then
@@ -148,24 +93,13 @@ if [ -n "${EXPECT_ARCH:-}" ]; then
 fi
 echo "::endgroup::"
 
-echo "::group::boot the stack (pg17 + app, migrate-on-boot)"
-if [ "$PREBUILT" = "1" ]; then
-  # the self-hoster flow verbatim: pull the images, up --wait. No
-  # build key anywhere — if this image can't boot, the documented
-  # install path is broken, which is exactly what this mode proves.
-  $COMPOSE pull db app
-  $COMPOSE up -d --wait --wait-timeout 240
-elif [ -n "${IMAGE:-}" ]; then
-  # never `--build`: the point is testing the EXACT artifact that will
-  # be published, not a fresh rebuild of it
-  $COMPOSE up -d --wait --wait-timeout 240
-else
+echo "::group::boot the app and migrate its SQLite volume"
+if [ "${1:-}" = "--prebuilt" ]; then
+  $COMPOSE pull app
+elif [ -z "${IMAGE:-}" ]; then
   $COMPOSE build app
-  $COMPOSE up -d --wait --wait-timeout 240
 fi
-# --wait: blocks until BOTH containers are healthy, i.e. the
-# entrypoint already ran migrate deploy and the server answered
-# /api/health inside the container healthcheck.
+$COMPOSE up -d --wait --wait-timeout 240
 echo "::endgroup::"
 
 echo "::group::assert /api/health is fully green (migrated + seeded)"
@@ -182,15 +116,12 @@ for i in $(seq 1 30); do
 done
 [ -n "$BODY" ] || { echo "::error::/api/health never answered"; exit 1; }
 echo "health: $BODY"
-# heredoc-fed python: no shell interpolation headaches. The compose db
-# hostname "db" classifies as remote (only localhost is local) —
-# expected inside the compose network.
 BODY="$BODY" python3 - <<'PY'
 import json, os
 body = json.loads(os.environ["BODY"])
 assert body.get("ok") is True, f"health not ok: {body}"
 db = body.get("database", {})
-assert db.get("kind") == "remote" and db.get("host") == "db", f"unexpected db: {db}"
+assert db.get("kind") == "sqlite", f"unexpected db: {db}"
 # latencyMs lives in the separate "db" probe object (health?v=2),
 # not inside "database" — the first CI run failed exactly on this
 # misread (a missing key defaulted to 999 and tripped the check).
@@ -201,7 +132,7 @@ assert templates >= 300, f"template library did not sync on boot: {templates}"
 assert body.get("v") == 2, f"health version drift: {body.get('v')}"
 app = body.get("app", {})
 assert app.get("version"), f"app version missing from health: {app}"
-print(f"health green: {templates} templates, db host {db.get('host')}, app v{app.get('version')}")
+print(f"health green: {templates} templates, {db.get('kind')}, app v{app.get('version')}")
 PY
 echo "::endgroup::"
 
