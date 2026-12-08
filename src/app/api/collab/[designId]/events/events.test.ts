@@ -12,7 +12,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const dbMock = vi.hoisted(() => ({
   design: { findUnique: vi.fn() },
-  designEvent: { createMany: vi.fn() },
+  $executeRaw: vi.fn(),
   presence: { upsert: vi.fn() },
 }))
 vi.mock('@/lib/db', () => ({ db: dbMock }))
@@ -55,7 +55,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   getSessionUser.mockResolvedValue(null)
   dbMock.design.findUnique.mockResolvedValue(designRow())
-  dbMock.designEvent.createMany.mockResolvedValue({ count: 1 })
+  dbMock.$executeRaw.mockResolvedValue(1)
   dbMock.presence.upsert.mockResolvedValue({})
 })
 
@@ -64,21 +64,21 @@ describe('POST /api/collab/[designId]/events — access enforcement (v0.11.8)', 
     const res = await post('d1', { origin: 'https://evil.example' })
     expect(res.status).toBe(403)
     expect(dbMock.design.findUnique).not.toHaveBeenCalled()
-    expect(dbMock.designEvent.createMany).not.toHaveBeenCalled()
+    expect(dbMock.$executeRaw).not.toHaveBeenCalled()
   })
 
   it('404s for a missing design', async () => {
     dbMock.design.findUnique.mockResolvedValue(null)
     const res = await post('d1')
     expect(res.status).toBe(404)
-    expect(dbMock.designEvent.createMany).not.toHaveBeenCalled()
+    expect(dbMock.$executeRaw).not.toHaveBeenCalled()
   })
 
   it('404s for a trashed design', async () => {
     dbMock.design.findUnique.mockResolvedValue(designRow({ deletedAt: new Date() }))
     const res = await post('d1')
     expect(res.status).toBe(404)
-    expect(dbMock.designEvent.createMany).not.toHaveBeenCalled()
+    expect(dbMock.$executeRaw).not.toHaveBeenCalled()
   })
 
   it('blocks a signed-out visitor from flushing ops to an owned design', async () => {
@@ -88,7 +88,7 @@ describe('POST /api/collab/[designId]/events — access enforcement (v0.11.8)', 
     expect(res.status).toBe(403)
     const body = await res.json()
     expect(body.code).toBe('READ_ONLY_DESIGN')
-    expect(dbMock.designEvent.createMany).not.toHaveBeenCalled()
+    expect(dbMock.$executeRaw).not.toHaveBeenCalled()
     expect(dbMock.presence.upsert).not.toHaveBeenCalled()
   })
 
@@ -97,7 +97,7 @@ describe('POST /api/collab/[designId]/events — access enforcement (v0.11.8)', 
     getSessionUser.mockResolvedValue(OTHER)
     const res = await post('d1')
     expect(res.status).toBe(403)
-    expect(dbMock.designEvent.createMany).not.toHaveBeenCalled()
+    expect(dbMock.$executeRaw).not.toHaveBeenCalled()
   })
 
   it('accepts an anonymous flush to an ownerless design (link = edit, by design)', async () => {
@@ -108,7 +108,7 @@ describe('POST /api/collab/[designId]/events — access enforcement (v0.11.8)', 
     const body = await res.json()
     expect(body.ok).toBe(true)
     expect(body.accepted).toBe(1)
-    expect(dbMock.designEvent.createMany).toHaveBeenCalledOnce()
+    expect(dbMock.$executeRaw).toHaveBeenCalledOnce()
   })
 
   it('accepts the owner flushing ops to their own design', async () => {
@@ -118,7 +118,7 @@ describe('POST /api/collab/[designId]/events — access enforcement (v0.11.8)', 
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.accepted).toBe(1)
-    expect(dbMock.designEvent.createMany).toHaveBeenCalledOnce()
+    expect(dbMock.$executeRaw).toHaveBeenCalledOnce()
   })
 
   it('still drops malformed events without failing the flush', async () => {
@@ -129,7 +129,7 @@ describe('POST /api/collab/[designId]/events — access enforcement (v0.11.8)', 
     const body = await res.json()
     expect(body.accepted).toBe(0)
     expect(body.rejected).toEqual(['bad'])
-    expect(dbMock.designEvent.createMany).not.toHaveBeenCalled()
+    expect(dbMock.$executeRaw).not.toHaveBeenCalled()
   })
 
   it('passes Origin-less script clients through (curl / probe scripts)', async () => {

@@ -39,8 +39,8 @@ async function __canvix_patch(req: NextRequest, { params }: { params: Promise<{ 
     if (!ownerId && !anonKey) return NextResponse.json({ error: 'Not found.' }, { status: 404 })
 
     const updated = await db.$executeRawUnsafe(
-      `UPDATE "Media" SET name = $3 WHERE id = $1 AND "keepInLibrary" = true AND (
-        ("ownerId" = $2 AND $2 IS NOT NULL) OR ("anonKey" = $4 AND $4 IS NOT NULL))`,
+      `UPDATE "Media" SET name = ?3 WHERE id = ?1 AND "keepInLibrary" = true AND (
+        ("ownerId" = ?2 AND ?2 IS NOT NULL) OR ("anonKey" = ?4 AND ?4 IS NOT NULL))`,
       id,
       ownerId,
       name,
@@ -65,8 +65,8 @@ async function __canvix_delete(req: NextRequest, { params }: { params: Promise<{
     if (!ownerId && !anonKey) return NextResponse.json({ error: 'Not found.' }, { status: 404 })
 
     const updated = await db.$executeRawUnsafe(
-      `UPDATE "Media" SET "keepInLibrary" = false WHERE id = $1 AND "keepInLibrary" = true AND (
-        ("ownerId" = $2 AND $2 IS NOT NULL) OR ("anonKey" = $3 AND $3 IS NOT NULL))`,
+      `UPDATE "Media" SET "keepInLibrary" = false WHERE id = ?1 AND "keepInLibrary" = true AND (
+        ("ownerId" = ?2 AND ?2 IS NOT NULL) OR ("anonKey" = ?3 AND ?3 IS NOT NULL))`,
       id,
       ownerId,
       anonKey,

@@ -1,0 +1,13 @@
+# Lessons
+
+- Test generated SQLite migrations on an empty database. Prisma 6.19.3
+  emitted bare JSON literals in the SQLite baseline. Quoting them as SQL
+  string defaults allowed the migration and seed to run.
+- Resolve the database path before loading Next's standalone server. It
+  changes the process directory, and Prisma's CLI and libSQL use different
+  bases for relative paths.
+- Check SQLite's BLOB concatenation and numbered parameter binding with the
+  actual native driver. Concatenation without a BLOB cast returns text.
+- SQLite generates sequence IDs only for `INTEGER PRIMARY KEY`. Prisma's
+  `BigInt @id @default(autoincrement())` emitted `BIGINT PRIMARY KEY`.
+  Editor acceptance caught the failed event and activity writes.

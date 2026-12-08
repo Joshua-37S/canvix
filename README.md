@@ -489,41 +489,24 @@ project and never unlock exclusive editor features.
   menus, 24px touch-sized selection handles, and a bottom-sheet properties
   panel on phones
 
-## 🚀 Quick start
+## Quick Start With SQLite
 
-> **Prerequisites:** [Node.js 20+](https://nodejs.org) (or [Bun](https://bun.sh)), and a PostgreSQL database — a free [Supabase](https://supabase.com) project is the easiest start (any other Postgres works too: Neon, RDS, Docker, local).
-
-```bash
-git clone https://github.com/mir-ashiq/canvix.git
-cd canvix
-npm install            # or: bun install
-
-# set up the database (get a connection string first — see below)
-cp .env.example .env   # then edit DATABASE_URL
-npm run db:setup       # migrations + 110 free templates, in one command
-
-npm run dev            # → http://localhost:3000
-```
-
-**Getting your Supabase connection string:** Supabase dashboard →
-**Connect** (or Project Settings → Database) → copy the URI. Both styles work
-out of the box — Canvix auto-applies the right flags:
-
-| Style | Looks like | Notes |
-|---|---|---|
-| Transaction pooler *(recommended)* | `…pooler.supabase.com:6543/postgres` | IPv4-friendly; Canvix auto-adds `pgbouncer=true&connection_limit=1` |
-| Direct connection | `db.<ref>.supabase.co:5432/postgres` | IPv6-only on most plans — use it only if your host has an IPv6 route |
-
-Replace `[YOUR-PASSWORD]` with your database password, and you're done. If
-anything looks off later, open **`/api/health`** on your server — it checks
-env → connectivity → migrations → seed and prints the exact fix.
-
-Production build:
+This fork runs the Bun standalone server with SQLite on disk. Install Bun
+and a supported Node.js version from [`.node-version`](.node-version).
 
 ```bash
-npm run build
-npm run start
+bun install --frozen-lockfile
+bun run db:setup
+bun run build
+bun run start
 ```
+
+Open http://127.0.0.1:3000. The database defaults to `data/canvix.db`.
+The setup command applies migrations and seeds the built-in template library.
+See [SQLite and Rust/GPUI notes](RUST_GPUI_NOTES.md) for Tailscale and
+Turso configuration. The Windows, Docker and cloud deployment sections below
+describe upstream's PostgreSQL deployment.
+
 
 ### Windows installer
 

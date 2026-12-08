@@ -53,10 +53,10 @@ async function __canvix_get(req: NextRequest) {
     const rows = await db.$queryRawUnsafe<
       { id: string; name: string; createdAt: Date; designCount: number }[]
     >(
-      `SELECT f.id, f.name, f."createdAt", COUNT(d.id)::int AS "designCount"
+      `SELECT f.id, f.name, f."createdAt", COUNT(d.id) AS "designCount"
          FROM "Folder" f
          LEFT JOIN "Design" d ON d."folderId" = f.id AND d."deletedAt" IS NULL
-        WHERE (f."ownerId" = $1 AND $1 IS NOT NULL) OR (f."anonKey" = $2 AND $2 IS NOT NULL)
+        WHERE (f."ownerId" = ?1 AND ?1 IS NOT NULL) OR (f."anonKey" = ?2 AND ?2 IS NOT NULL)
         GROUP BY f.id, f.name, f."createdAt"
         ORDER BY f."createdAt" ASC
         LIMIT ${FOLDERS_LIMIT}`,
@@ -68,7 +68,7 @@ async function __canvix_get(req: NextRequest) {
         id: f.id,
         name: f.name,
         createdAt: f.createdAt,
-        designCount: f.designCount,
+        designCount: Number(f.designCount),
       })),
     })
   } catch (error) {

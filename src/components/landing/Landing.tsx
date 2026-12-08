@@ -148,8 +148,8 @@ const BIG_FEATURES = [
   },
   {
     icon: Server,
-    title: 'Self-host in one command',
-    text: 'Your designs live in your own Postgres. One docker compose command and the whole platform — editor, collab, templates — runs on your hardware, forever.',
+    title: 'Self-host Canvix',
+    text: 'Run the editor, collaboration and templates on your own hardware. This instance stores designs in SQLite or Turso.',
     accent: 'from-[#FF5C8A] to-[#FF8A5C]',
   },
 ]
@@ -187,7 +187,7 @@ const FAQ = [
   },
   {
     q: 'How do I self-host it?',
-    a: 'git clone, one docker compose command, done. Designs are stored in your own Postgres database; everything else runs statelessly in the container.',
+    a: 'Clone the repository, then follow the Bun setup in the README. The default database is a SQLite file on the host.',
   },
 ]
 

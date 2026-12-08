@@ -18,13 +18,10 @@ async function __canvix_get(req: NextRequest) {
   if (!guard.ok) return guard.res
 
   try {
-    // case-insensitive on purpose: usernames are stored as-typed, so a
-    // case-sensitive `contains` made every mixed-case username
-    // unfindable (searching "JohnDoe" or "johndoe" both missed) —
-    // mode: 'insensitive' is the honest fix, no lowercasing games.
+    // SQLite LIKE is case-insensitive for ASCII, the username alphabet.
     const q = (req.nextUrl.searchParams.get('q') ?? '').trim().slice(0, 64)
     const page = Math.max(0, Math.min(Number(req.nextUrl.searchParams.get('page')) || 0, 500))
-    const where = q ? { username: { contains: q, mode: 'insensitive' as const } } : {}
+    const where = q ? { username: { contains: q } } : {}
 
     const [total, users] = await Promise.all([
       db.user.count({ where }),
@@ -41,18 +38,24 @@ async function __canvix_get(req: NextRequest) {
     const designCounts = new Map<string, number>()
     const sessionInfo = new Map<string, { active: number; last: Date | null }>()
     if (ids.length) {
-      const [dRows, sRows] = await Promise.all([
-        db.$queryRaw<{ id: string; n: number }[]>`
-          SELECT "ownerId" AS id, COUNT(*)::int AS n FROM "Design"
-          WHERE "ownerId" = ANY(${ids}::text[]) AND "deletedAt" IS NULL GROUP BY "ownerId"`,
-        db.$queryRaw<{ id: string; active: number; last: Date | null }[]>`
-          SELECT "userId" AS id,
-            COUNT(*) FILTER (WHERE "expiresAt" > now())::int AS active,
-            MAX("createdAt") AS last
-          FROM "Session" WHERE "userId" = ANY(${ids}::text[]) GROUP BY "userId"`,
+      const [designs, active, latest] = await Promise.all([
+        db.design.groupBy({
+          by: ['ownerId'], where: { ownerId: { in: ids }, deletedAt: null }, _count: true,
+        }),
+        db.session.groupBy({
+          by: ['userId'], where: { userId: { in: ids }, expiresAt: { gt: new Date() } }, _count: true,
+        }),
+        db.session.groupBy({
+          by: ['userId'], where: { userId: { in: ids } }, _max: { createdAt: true },
+        }),
       ])
-      for (const r of dRows) designCounts.set(r.id, r.n)
-      for (const r of sRows) sessionInfo.set(r.id, { active: r.active, last: r.last })
+      for (const row of designs) {
+        if (row.ownerId) designCounts.set(row.ownerId, row._count)
+      }
+      const activeCounts = new Map(active.map((row) => [row.userId, row._count]))
+      for (const row of latest) {
+        sessionInfo.set(row.userId, { active: activeCounts.get(row.userId) ?? 0, last: row._max.createdAt })
+      }
     }
 
     return NextResponse.json({

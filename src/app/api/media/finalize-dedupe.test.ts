@@ -89,8 +89,8 @@ describe('PUT /api/media/[id] finalize (v0.14 D1)', () => {
     mockFinalizeQueries(BYTES, OWNER, [])
     await PUT(putReq('m-new', BYTES.length), { params: Promise.resolve({ id: 'm-new' }) })
     const dupeSql = queryRaw.mock.calls[2][0] as string
-    expect(dupeSql).toContain('"ownerId" = $3')
-    expect(dupeSql).toContain('"anonKey" = $4')
+    expect(dupeSql).toContain('"ownerId" = ?3')
+    expect(dupeSql).toContain('"anonKey" = ?4')
     // anonymous attribution rides the anonKey, never a foreign owner
     const args = queryRaw.mock.calls[2].slice(1)
     expect(args[2]).toBe('user-a')

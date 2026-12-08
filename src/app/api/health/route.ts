@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { describeDatabaseUrl } from '@/lib/db-url'
+import { databaseUrl } from '@/lib/database-location'
 import { APP_VERSION, APP_BUILD_COMMIT, APP_BUILD_TIME } from '@/lib/observability'
 import { withLogging } from '@/lib/observability'
 
@@ -29,53 +29,30 @@ const REQUIRED_TABLES = [
 ] as const
 
 async function __canvix_get(req: NextRequest) {
-  const url = process.env.DATABASE_URL
-  const info = describeDatabaseUrl(url)
+  const url = databaseUrl()
+  const database = { kind: url.startsWith('file:') ? 'sqlite' : 'turso' }
   const wantsV2 = req.nextUrl.searchParams.get('v') === '2'
 
-  // 1. no DATABASE_URL at all
-  if (!url) {
-    return NextResponse.json(
-      {
-        ok: false,
-        step: 'env',
-        error: 'DATABASE_URL is not set',
-        fix: 'Copy .env.example to .env and put your Postgres/Supabase connection string in it.',
-      },
-      { status: 503 }
-    )
-  }
-
-  // 2. reachable at all? (also the v2 latency probe)
   const probeStart = Date.now()
   try {
     await db.$queryRaw`SELECT 1`
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    const poolerHint =
-      info.kind === 'supabase-direct'
-        ? ' Tip: Supabase direct connections (db.<ref>.supabase.co:5432) are IPv6-only on most plans — use the transaction pooler URL (…pooler.supabase.com:6543) if the host has no IPv6 route.'
-        : ''
+  } catch {
     return NextResponse.json(
       {
         ok: false,
         step: 'connect',
-        database: { kind: info.kind, host: info.host, database: info.database },
+        database,
         error: 'Cannot connect to the database',
-        detail: message.slice(0, 300),
-        fix: `Check the URL, database password and network access.${poolerHint}`,
+        fix: 'Check the SQLite path or the Turso URL and token.',
       },
       { status: 503 }
     )
   }
   const dbLatencyMs = Date.now() - probeStart
 
-  // 3. migrated? (all tables present)
-  // (::text — the rust-free query compiler, unlike the classic engine,
-  //  refuses Postgres catalog `name` columns in raw results)
+  // Check for the app tables on both local SQLite and remote Turso.
   const rows = await db.$queryRaw<{ table_name: string }[]>`
-    SELECT table_name::text AS table_name FROM information_schema.tables
-    WHERE table_schema = 'public'
+    SELECT name AS table_name FROM sqlite_schema WHERE type = 'table'
   `
   const present = new Set(rows.map((r) => r.table_name))
   const missing = REQUIRED_TABLES.filter((t) => !present.has(t))
@@ -84,9 +61,9 @@ async function __canvix_get(req: NextRequest) {
       {
         ok: false,
         step: 'migrate',
-        database: { kind: info.kind, host: info.host, database: info.database },
+        database,
         error: `Missing tables: ${missing.join(', ')}`,
-        fix: 'Run  npm run db:setup  (applies migrations + seeds the template library).',
+        fix: 'Run  bun run db:setup  (applies migrations + seeds the template library).',
       },
       { status: 503 }
     )
@@ -94,7 +71,7 @@ async function __canvix_get(req: NextRequest) {
 
   // 4. seeded? (template library loaded)
   const [templateCount] = await db.$queryRaw<{ count: bigint }[]>`
-    SELECT COUNT(*)::bigint AS count FROM "Template"
+    SELECT COUNT(*) AS count FROM "Template"
   `
   const templates = Number(templateCount?.count ?? 0)
   if (templates === 0) {
@@ -102,9 +79,9 @@ async function __canvix_get(req: NextRequest) {
       {
         ok: false,
         step: 'seed',
-        database: { kind: info.kind, host: info.host, database: info.database },
+        database,
         error: 'Template table is empty',
-        fix: 'Run  npm run db:seed  to load the built-in template library.',
+        fix: 'Run  bun run db:seed  to load the built-in template library.',
       },
       { status: 503 }
     )
@@ -116,7 +93,7 @@ async function __canvix_get(req: NextRequest) {
       {
         v: 1,
         ok: true,
-        database: { kind: info.kind, host: info.host, database: info.database },
+        database,
         templates,
       },
       {
@@ -133,18 +110,18 @@ async function __canvix_get(req: NextRequest) {
   // 5b. v2: the observability payload — counts only, never ids
   // (H7 acceptance: “returns counts without leaking ids”)
   const [designs, users, media, versions, comments] = await Promise.all([
-    db.$queryRaw<{ count: bigint }[]>`SELECT COUNT(*)::bigint AS count FROM "Design" WHERE "deletedAt" IS NULL`,
-    db.$queryRaw<{ count: bigint }[]>`SELECT COUNT(*)::bigint AS count FROM "User"`,
-    db.$queryRaw<{ count: bigint; bytes: bigint | null }[]>`SELECT COUNT(*)::bigint AS count, COALESCE(SUM("size"), 0)::bigint AS bytes FROM "Media" WHERE "finalizedAt" IS NOT NULL`,
-    db.$queryRaw<{ count: bigint }[]>`SELECT COUNT(*)::bigint AS count FROM "DesignVersion"`,
-    db.$queryRaw<{ count: bigint }[]>`SELECT COUNT(*)::bigint AS count FROM "Comment"`,
+    db.$queryRaw<{ count: bigint }[]>`SELECT COUNT(*) AS count FROM "Design" WHERE "deletedAt" IS NULL`,
+    db.$queryRaw<{ count: bigint }[]>`SELECT COUNT(*) AS count FROM "User"`,
+    db.$queryRaw<{ count: bigint; bytes: bigint | null }[]>`SELECT COUNT(*) AS count, COALESCE(SUM("size"), 0) AS bytes FROM "Media" WHERE "finalizedAt" IS NOT NULL`,
+    db.$queryRaw<{ count: bigint }[]>`SELECT COUNT(*) AS count FROM "DesignVersion"`,
+    db.$queryRaw<{ count: bigint }[]>`SELECT COUNT(*) AS count FROM "Comment"`,
   ])
   const n = (r: { count: bigint }[] | undefined) => Number(r?.[0]?.count ?? 0)
   return NextResponse.json(
     {
       v: 2,
       ok: true,
-      database: { kind: info.kind, host: info.host, database: info.database },
+      database,
       templates,
       counts: {
         designs: n(designs),

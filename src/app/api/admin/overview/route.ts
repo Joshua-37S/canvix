@@ -16,15 +16,15 @@ export const dynamic = 'force-dynamic'
 const DAYS = 14
 
 interface RawDayRow {
-  day: Date
+  day: string
   n: number
 }
 interface RawTrafficRow {
-  day: Date
+  day: string
   hits: number
 }
 interface RawAiDayRow {
-  day: Date
+  day: string
   n: number
   ok: number
 }
@@ -65,24 +65,24 @@ async function __canvix_get(req: NextRequest) {
       db.aIUsage.count(),
       db.session.count({ where: { expiresAt: { gt: new Date() } } }),
       db.$queryRaw<RawTrafficRow[]>`
-        SELECT "day", SUM("hits")::int AS hits FROM "TrafficStat"
-        WHERE "day" >= ${since} GROUP BY "day" ORDER BY "day"`,
+        SELECT date("day") AS day, SUM("hits") AS hits FROM "TrafficStat"
+        WHERE julianday("day") >= julianday(${since.toISOString()}) GROUP BY "day" ORDER BY "day"`,
       db.$queryRaw<RawDayRow[]>`
-        SELECT "day", COUNT(*)::int AS n FROM "DailyActive"
-        WHERE "day" >= ${since} GROUP BY "day" ORDER BY "day"`,
+        SELECT date("day") AS day, COUNT(*) AS n FROM "DailyActive"
+        WHERE julianday("day") >= julianday(${since.toISOString()}) GROUP BY "day" ORDER BY "day"`,
       db.$queryRaw<RawDayRow[]>`
-        SELECT date_trunc('day', "createdAt") AS day, COUNT(*)::int AS n FROM "User"
-        WHERE "createdAt" >= ${since} GROUP BY 1 ORDER BY 1`,
+        SELECT date("createdAt") AS day, COUNT(*) AS n FROM "User"
+        WHERE julianday("createdAt") >= julianday(${since.toISOString()}) GROUP BY 1 ORDER BY 1`,
       db.$queryRaw<RawAiDayRow[]>`
-        SELECT date_trunc('day', "createdAt") AS day, COUNT(*)::int AS n,
-          COUNT(*) FILTER (WHERE "ok")::int AS ok
-        FROM "AIUsage" WHERE "createdAt" >= ${since} GROUP BY 1 ORDER BY 1`,
+        SELECT date("createdAt") AS day, COUNT(*) AS n,
+          COUNT(*) FILTER (WHERE "ok") AS ok
+        FROM "AIUsage" WHERE julianday("createdAt") >= julianday(${since.toISOString()}) GROUP BY 1 ORDER BY 1`,
       db.$queryRaw<{ route: string; method: string; hits: number }[]>`
-        SELECT "route", "method", SUM("hits")::int AS hits FROM "TrafficStat"
-        WHERE "day" >= ${since7} GROUP BY "route", "method" ORDER BY 3 DESC LIMIT 10`,
+        SELECT "route", "method", SUM("hits") AS hits FROM "TrafficStat"
+        WHERE julianday("day") >= julianday(${since7.toISOString()}) GROUP BY "route", "method" ORDER BY 3 DESC LIMIT 10`,
       db.$queryRaw<{ feature: string; n: number; ok: number }[]>`
-        SELECT "feature", COUNT(*)::int AS n, COUNT(*) FILTER (WHERE "ok")::int AS ok
-        FROM "AIUsage" WHERE "createdAt" >= ${since7} GROUP BY "feature" ORDER BY 2 DESC`,
+        SELECT "feature", COUNT(*) AS n, COUNT(*) FILTER (WHERE "ok") AS ok
+        FROM "AIUsage" WHERE julianday("createdAt") >= julianday(${since7.toISOString()}) GROUP BY "feature" ORDER BY 2 DESC`,
       db.user.findMany({
         orderBy: { createdAt: 'desc' },
         take: 10,
@@ -95,24 +95,27 @@ async function __canvix_get(req: NextRequest) {
       // so coverage is the count of rows whose CSV contains the slot name.
       // Aggregate-only posture: usernames never ride along.
       db.$queryRaw<{ users: number; providers: number }[]>`
-        SELECT COUNT(DISTINCT "userId")::int AS users, COUNT(*)::int AS providers
+        SELECT COUNT(DISTINCT "userId") AS users, COUNT(*) AS providers
         FROM "UserAIProvider"`,
       db.$queryRaw<{ slot: string; n: number }[]>`
-        SELECT s.slot, COUNT(*)::int AS n FROM "UserAIProvider" p,
-        unnest(ARRAY['text','vision','image','imageEdit','video']) AS s(slot)
+        SELECT s.slot, COUNT(*) AS n FROM "UserAIProvider" p
+        CROSS JOIN (
+          SELECT 'text' AS slot UNION ALL SELECT 'vision' UNION ALL SELECT 'image'
+          UNION ALL SELECT 'imageEdit' UNION ALL SELECT 'video'
+        ) s
         WHERE ',' || p.slots || ',' LIKE '%,' || s.slot || ',%'
         GROUP BY s.slot`,
     ])
     const dbLatencyMs = Date.now() - probeStart
 
     // sparse SQL rows → gap-free UTC day series
-    const traffic: DayPoint[] = fillDays(trafficRows.map((r) => [dayKey(new Date(r.day)), r.hits]), DAYS)
-    const dau: DayPoint[] = fillDays(dauRows.map((r) => [dayKey(new Date(r.day)), r.n]), DAYS)
-    const signups: DayPoint[] = fillDays(signupRows.map((r) => [dayKey(new Date(r.day)), r.n]), DAYS)
+    const traffic: DayPoint[] = fillDays(trafficRows.map((r) => [dayKey(new Date(r.day)), Number(r.hits)]), DAYS)
+    const dau: DayPoint[] = fillDays(dauRows.map((r) => [dayKey(new Date(r.day)), Number(r.n)]), DAYS)
+    const signups: DayPoint[] = fillDays(signupRows.map((r) => [dayKey(new Date(r.day)), Number(r.n)]), DAYS)
     // fillDays reorders/drops rows — rebuild ok counts from a keyed map
     const okByKey = new Map(aiDayRows.map((r) => [dayKey(new Date(r.day)), Number(r.ok)]))
     const aiCalls: { day: string; value: number; ok: number }[] = fillDays(
-      aiDayRows.map((r) => [dayKey(new Date(r.day)), r.n]),
+      aiDayRows.map((r) => [dayKey(new Date(r.day)), Number(r.n)]),
       DAYS
     ).map((p) => ({ ...p, ok: okByKey.get(p.day) ?? 0 }))
 
@@ -137,8 +140,8 @@ async function __canvix_get(req: NextRequest) {
         dauToday: dau[dau.length - 1]?.value ?? 0,
       },
       series: { traffic, dau, signups, aiCalls },
-      topRoutes: topRoutes.map((r) => ({ route: r.route, method: r.method, hits: r.hits })),
-      aiByFeature: aiByFeature.map((r) => ({ feature: r.feature, calls: r.n, ok: r.ok })),
+      topRoutes: topRoutes.map((r) => ({ route: r.route, method: r.method, hits: Number(r.hits) })),
+      aiByFeature: aiByFeature.map((r) => ({ feature: r.feature, calls: Number(r.n), ok: Number(r.ok) })),
       recentUsers: recentUsers.map((u) => ({
         id: u.id,
         username: u.username,
@@ -155,9 +158,9 @@ async function __canvix_get(req: NextRequest) {
       },
       // v0.23 BYOK adoption — "how many users added their own API keys"
       byok: {
-        users: byokRows[0]?.users ?? 0,
-        providers: byokRows[0]?.providers ?? 0,
-        slots: Object.fromEntries(byokSlotRows.map((r) => [r.slot, r.n])),
+        users: Number(byokRows[0]?.users ?? 0),
+        providers: Number(byokRows[0]?.providers ?? 0),
+        slots: Object.fromEntries(byokSlotRows.map((r) => [r.slot, Number(r.n)])),
       },
     })
   } catch (error) {

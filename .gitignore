@@ -19,6 +19,8 @@ node_modules
 
 # production
 /build
+/data/
+/.agent-scratch/
 
 # misc
 .DS_Store

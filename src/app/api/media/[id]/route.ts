@@ -12,7 +12,7 @@ export const maxDuration = 30
 
 // ── v0.11 media store: append / finalize / stream ────────────
 // See POST /api/media for the protocol. The append is a single raw SQL
-// UPDATE with an offset guard (`octet_length(bytes) = $offset`) so a
+// UPDATE with an offset guard (`length(bytes) = $offset`) so a
 // retried or racing chunk can never corrupt the byte stream.
 //
 // v0.31 (CWE-79 hardening, per the 2026-11-25 report — credit
@@ -70,7 +70,7 @@ async function __canvix_patch(req: NextRequest, { params }: { params: Promise<{ 
     // v0.31: the uploader's attribution must match the row — a flat
     // 404 (no existence oracle) mirrors the library routes.
     const ownerRows = await db.$queryRawUnsafe<{ ownerId: string | null; anonKey: string | null }[]>(
-      `SELECT "ownerId", "anonKey" FROM "Media" WHERE id = $1 AND "finalizedAt" IS NULL`,
+      `SELECT "ownerId", "anonKey" FROM "Media" WHERE id = ?1 AND "finalizedAt" IS NULL`,
       id,
     )
     if (!ownerRows.length || !attributionMatches(await callerAttribution(req), ownerRows[0]!)) {
@@ -80,8 +80,8 @@ async function __canvix_patch(req: NextRequest, { params }: { params: Promise<{ 
     // offset-guarded append: the UPDATE only lands when the stored length
     // matches — a replayed/racing chunk is rejected instead of interleaved
     const updated = await db.$executeRawUnsafe(
-      `UPDATE "Media" SET bytes = bytes || $1 WHERE id = $2 AND "finalizedAt" IS NULL AND octet_length(bytes) = $3`,
-      Buffer.from(chunk),
+      `UPDATE "Media" SET bytes = CAST(bytes || ?1 AS BLOB) WHERE id = ?2 AND "finalizedAt" IS NULL AND length(bytes) = ?3`,
+      new Uint8Array(chunk),
       id,
       Math.round(offset),
     )
@@ -89,10 +89,10 @@ async function __canvix_patch(req: NextRequest, { params }: { params: Promise<{ 
       return NextResponse.json({ error: 'Offset mismatch — restart the upload.' }, { status: 409 })
     }
     const len = await db.$queryRawUnsafe<{ len: number }[]>(
-      `SELECT octet_length(bytes)::int AS len FROM "Media" WHERE id = $1`,
+      `SELECT length(bytes) AS len FROM "Media" WHERE id = ?1`,
       id,
     )
-    return NextResponse.json({ size: len[0]?.len ?? offset + chunk.length })
+    return NextResponse.json({ size: Number(len[0]?.len ?? offset + chunk.length) })
   } catch (error) {
     console.error('[media/append] failed', error)
     return NextResponse.json({ error: 'Could not store the chunk.' }, { status: 500 })
@@ -110,11 +110,11 @@ async function __canvix_put(req: NextRequest, { params }: { params: Promise<{ id
       return NextResponse.json({ error: 'Bad expectedSize.' }, { status: 400 })
     }
     const rows = await db.$queryRawUnsafe<{ len: number }[]>(
-      `SELECT octet_length(bytes)::int AS len FROM "Media" WHERE id = $1 AND "finalizedAt" IS NULL`,
+      `SELECT length(bytes) AS len FROM "Media" WHERE id = ?1 AND "finalizedAt" IS NULL`,
       id,
     )
     if (!rows.length) return NextResponse.json({ error: 'Not found or already finalized.' }, { status: 404 })
-    if (rows[0].len !== Math.round(expected)) {
+    if (Number(rows[0].len) !== Math.round(expected)) {
       return NextResponse.json(
         { error: `Upload incomplete (${rows[0].len}/${Math.round(expected)} bytes).` },
         { status: 409 },
@@ -125,9 +125,9 @@ async function __canvix_put(req: NextRequest, { params }: { params: Promise<{ id
     // one user's uploads can't be probed through another's), then keep
     // the row in the persistent uploads library.
     const byteRows = await db.$queryRawUnsafe<
-      { bytes: Buffer; mime: string; ownerId: string | null; anonKey: string | null }[]
+      { bytes: Uint8Array; mime: string; ownerId: string | null; anonKey: string | null }[]
     >(
-      `SELECT bytes, mime, "ownerId", "anonKey" FROM "Media" WHERE id = $1 AND "finalizedAt" IS NULL`,
+      `SELECT bytes, mime, "ownerId", "anonKey" FROM "Media" WHERE id = ?1 AND "finalizedAt" IS NULL`,
       id,
     )
     if (!byteRows.length) return NextResponse.json({ error: 'Not found or already finalized.' }, { status: 404 })
@@ -154,8 +154,8 @@ async function __canvix_put(req: NextRequest, { params }: { params: Promise<{ id
 
     const dupe = await db.$queryRawUnsafe<{ id: string }[]>(
       `SELECT id FROM "Media"
-        WHERE "contentHash" = $1 AND "finalizedAt" IS NOT NULL AND id != $2 AND (
-          ("ownerId" = $3 AND $3 IS NOT NULL) OR ("anonKey" = $4 AND $4 IS NOT NULL))
+        WHERE "contentHash" = ?1 AND "finalizedAt" IS NOT NULL AND id != ?2 AND (
+          ("ownerId" = ?3 AND ?3 IS NOT NULL) OR ("anonKey" = ?4 AND ?4 IS NOT NULL))
         ORDER BY "createdAt" ASC LIMIT 1`,
       contentHash,
       id,
@@ -193,8 +193,8 @@ async function __canvix_put(req: NextRequest, { params }: { params: Promise<{ id
 async function __canvix_get(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
   try {
-    const rows = await db.$queryRawUnsafe<{ bytes: Buffer; mime: string }[]>(
-      `SELECT bytes, mime FROM "Media" WHERE id = $1 AND "finalizedAt" IS NOT NULL`,
+    const rows = await db.$queryRawUnsafe<{ bytes: Uint8Array; mime: string }[]>(
+      `SELECT bytes, mime FROM "Media" WHERE id = ?1 AND "finalizedAt" IS NOT NULL`,
       id,
     )
     if (!rows.length) return new Response('Not found', { status: 404 })

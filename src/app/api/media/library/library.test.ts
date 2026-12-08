@@ -78,7 +78,7 @@ describe('GET /api/media/library', () => {
     expect(body.quotaBytes).toBe(256 * 1024 * 1024)
     // the SQL must carry the ownerId scoping, not the anonKey
     const listSql = queryRaw.mock.calls[0][0] as string
-    expect(listSql).toContain('"ownerId" = $1')
+    expect(listSql).toContain('"ownerId" = ?1')
     expect(listSql).toContain('"keepInLibrary" = true')
   })
 
@@ -87,7 +87,7 @@ describe('GET /api/media/library', () => {
     const res = await GET(getReq({ anon: 'tok-123' }))
     expect(res.status).toBe(200)
     const listSql = queryRaw.mock.calls[0][0] as string
-    expect(listSql).toContain('"anonKey" = $2')
+    expect(listSql).toContain('"anonKey" = ?2')
   })
 
   it('attribution-less caller gets an honest empty library, no SQL', async () => {
@@ -116,7 +116,7 @@ describe('PATCH /api/media/library/[id] (rename)', () => {
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.name).toBe('hero.png')
-    expect(executeRaw.mock.calls[0][0]).toContain('SET name = $3')
+    expect(executeRaw.mock.calls[0][0]).toContain('SET name = ?3')
   })
 
   it('foreign id is a flat 404', async () => {

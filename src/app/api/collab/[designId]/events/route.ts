@@ -152,8 +152,14 @@ async function __canvix_post(req: NextRequest, { params }: { params: Promise<{ d
     // client RETAINS failed batches, so this is what makes retries safe.
     let accepted = 0
     if (rows.length) {
-      const r = await db.designEvent.createMany({ data: rows, skipDuplicates: true })
-      accepted = r.count
+      const values = rows.map((row) => Prisma.sql`
+        (${row.designId}, ${row.actorId}, ${row.kind}, ${JSON.stringify(row.payload)}, ${row.eventId})
+      `)
+      accepted = await db.$executeRaw`
+        INSERT INTO "DesignEvent" ("designId", "actorId", "kind", "payload", "eventId")
+        VALUES ${Prisma.join(values)}
+        ON CONFLICT ("designId", "eventId") DO NOTHING
+      `
     }
 
     // touch presence so an active editor stays "online" even between heartbeats.

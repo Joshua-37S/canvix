@@ -55,8 +55,8 @@ async function __canvix_post(req: NextRequest, { params }: { params: Promise<{ i
     }
     const owned = await db.$queryRawUnsafe<{ id: string }[]>(
       `SELECT id FROM "Folder"
-        WHERE id = $1 AND (
-          ("ownerId" = $2 AND $2 IS NOT NULL) OR ("anonKey" = $3 AND $3 IS NOT NULL))`,
+        WHERE id = ?1 AND (
+          ("ownerId" = ?2 AND ?2 IS NOT NULL) OR ("anonKey" = ?3 AND ?3 IS NOT NULL))`,
       body.folderId,
       ownerId,
       anonKey,

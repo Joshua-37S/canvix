@@ -96,7 +96,7 @@ describe('GET /api/folders', () => {
     // the SQL must scope by the ownerId, never the anonKey
     const sql = queryRaw.mock.calls[0][0] as string
     expect(sql).toContain('FROM "Folder" f')
-    expect(sql).toContain('"ownerId" = $1')
+    expect(sql).toContain('"ownerId" = ?1')
     expect(queryRaw.mock.calls[0][1]).toBe('user-a')
     expect(queryRaw.mock.calls[0][2]).toBeNull()
     // the design-count join only counts LIVE designs
@@ -181,7 +181,7 @@ describe('PATCH /api/folders/[id] (rename)', () => {
     expect(await res.json()).toEqual({ ok: true, name: 'Renamed' })
     const sql = executeRaw.mock.calls[0][0] as string
     expect(sql).toContain('UPDATE "Folder"')
-    expect(sql).toContain('"ownerId" = $2')
+    expect(sql).toContain('"ownerId" = ?2')
   })
 
   it('foreign id is a flat 404', async () => {

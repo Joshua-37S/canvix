@@ -39,15 +39,15 @@ async function __canvix_get(req: NextRequest) {
     >(
       `SELECT id, mime, name, size, "createdAt" FROM "Media"
         WHERE "keepInLibrary" = true AND "finalizedAt" IS NOT NULL AND (
-          ("ownerId" = $1 AND $1 IS NOT NULL) OR ("anonKey" = $2 AND $2 IS NOT NULL))
+          ("ownerId" = ?1 AND ?1 IS NOT NULL) OR ("anonKey" = ?2 AND ?2 IS NOT NULL))
         ORDER BY "createdAt" DESC LIMIT ${LIST_LIMIT}`,
       ownerId,
       anonKey,
     )
     const usedRows = await db.$queryRawUnsafe<{ used: bigint | number }[]>(
-      `SELECT COALESCE(SUM(size), 0)::bigint AS used FROM "Media"
+      `SELECT COALESCE(SUM(size), 0) AS used FROM "Media"
         WHERE "keepInLibrary" = true AND "finalizedAt" IS NOT NULL AND (
-          ("ownerId" = $1 AND $1 IS NOT NULL) OR ("anonKey" = $2 AND $2 IS NOT NULL))`,
+          ("ownerId" = ?1 AND ?1 IS NOT NULL) OR ("anonKey" = ?2 AND ?2 IS NOT NULL))`,
       ownerId,
       anonKey,
     )
