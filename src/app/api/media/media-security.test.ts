@@ -49,7 +49,6 @@ beforeEach(() => {
   getSessionUserMock.mockResolvedValue(null)
   mediaCreate.mockResolvedValue({ id: 'm-new' })
   mediaUpdate.mockResolvedValue({ count: 1 })
-  mediaUpdate.mockResolvedValue({ id: 'm-new' })
   mediaDeleteMany.mockResolvedValue(0)
 })
 
