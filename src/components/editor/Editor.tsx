@@ -358,7 +358,8 @@ export default function Editor() {
         return
       }
       if (mod && e.key.toLowerCase() === 'v') {
-        state.pasteClipboard()
+        // Only the paste event can distinguish Canva, an OS file and the
+        // internal clipboard. Let the browser dispatch it once.
         return
       }
       if (mod && e.key.toLowerCase() === 'g') {
@@ -436,7 +437,13 @@ export default function Editor() {
       const state = useEditorStore.getState()
       if (state.readOnly) return
       const dt = e.clipboardData
-      if (!dt) return
+      if (!dt) {
+        if (state.hasInternalClipboard()) {
+          e.preventDefault()
+          state.pasteClipboard()
+        }
+        return
+      }
 
       // read EVERYTHING synchronously — the DataTransfer is neutered
       // the moment this handler returns (async continuations see '');
