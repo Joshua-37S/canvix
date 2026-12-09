@@ -14,22 +14,43 @@ bun run start
 The default is `DATABASE_URL=file:./data/canvix.db`. Paths are relative to
 the repository root. The startup script resolves the path before Next.js
 changes to its standalone directory. Keep the database outside the build
-output. Use SQLite's backup command for a consistent copy of a live database.
+output.
 
-The Pro runs Canvix in the `canvix-web` Rex job. It listens on
-`127.0.0.1:3000`. Tailscale Serve provides HTTPS on port 8520 under the
-tailnet's existing access rules.
+The Pro runs the single Canvix primary bare-metal on the NVMe. A user
+LaunchAgent supervises Bun on `127.0.0.1:3000`. Tailscale Serve provides
+HTTPS on port 8520 under the tailnet's existing access rules. The Air and
+Neo use the editor as thin clients without a local server or database copy.
+
+To install the launch agents on the Pro after building the standalone app,
+run these commands from the project root. Use `bootout` for each existing
+job before reinstalling its configuration. A user LaunchAgent starts at
+login. It checks the mount path, recorded volume UUID and existing database
+before starting Bun. SQLite also opens the file in read/write mode with
+creation disabled.
 
 ```sh
-~/bin/tmrun canvix-web -- env PORT=3000 /opt/homebrew/bin/bun run start
-tailscale serve --bg --https=8520 http://127.0.0.1:3000
+bash scripts/macos/install-canvix-agents.sh
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.ja.canvix.plist"
+launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.ja.canvix.backup.plist"
+curl -fsS 'http://127.0.0.1:3000/api/health?v=2'
 ```
 
-The job stays up when the chat closes. Start it again after reboot once the
-NVMe is mounted. If Rex kept its finished session open, close that stopped
-session first or use a new job label. Verify `/api/health?v=2` and confirm the app is loopback-only
-before changing the proxy. If you need to remove the proxy, turn off this port
-with `tailscale serve --https=8520 off`.
+After a new build, restart the service with
+`launchctl kickstart -k "gui/$(id -u)/com.ja.canvix"` and check the public
+tailnet URL and local health endpoint. The wrapper and logs live under
+`~/Library/Application Support/Canvix` on the internal SSD.
+
+The backup LaunchAgent takes a consistent `VACUUM INTO` snapshot daily at
+3:30am into that directory's private `backups` folder on the FileVault
+SSD. The script publishes a snapshot only after SQLite's integrity check
+passes. Run it on demand with
+`launchctl kickstart "gui/$(id -u)/com.ja.canvix.backup"` and check its
+exit code and log. To exercise recovery, use SQLite's `.restore` against
+a separate private file. Run `PRAGMA integrity_check` and
+`PRAGMA foreign_key_check`, compare key row counts with the snapshot,
+and boot the restored file on an isolated loopback port before replacing
+the primary. The jobs leave completed snapshots in place.
+[SQLite VACUUM INTO](https://www.sqlite.org/lang_vacuum.html)
 
 ## Database Port
 
@@ -43,6 +64,12 @@ with `tailscale serve --https=8520 off`.
   on standalone SQLite. For Turso, apply the checked-in SQL on the primary, then
   run `bun run db:seed` in direct Turso mode. Keep tokens in local server
   configuration and keep the original NVMe file until import is verified.
+- Local Prisma connections use WAL, a five-second SQLite busy timeout,
+  foreign-key enforcement and `synchronous=FULL`. The same settings apply
+  when libSQL replaces a connection after handing one to a transaction.
+  The adapter serializes access within the server. Explicit write
+  transactions acquire SQLite's write lock at `BEGIN IMMEDIATE`.
+  [SQLite PRAGMA reference](https://sqlite.org/pragma.html)
 - SQLite uses numbered `?N` binds for existing raw queries. Chunked uploads
   compare the stored byte length and cast concatenated bytes back to BLOB.
   Collaboration inserts use the unique `(designId, eventId)` index and a
@@ -56,7 +83,7 @@ with `tailscale serve --https=8520 off`.
 | --- | --- | --- |
 | Local | Leave database variables unset, or set `DATABASE_URL=file:./data/canvix.db`. | A local writable NVMe database. |
 | Remote | Set `TURSO_DATABASE_URL=libsql://…` and `TURSO_AUTH_TOKEN`. Unset `DATABASE_URL` when using the alias. | Direct connection to an existing Turso primary. A remote `DATABASE_URL` also works. |
-| Embedded replica | Set `LIBSQL_SYNC_URL=libsql://…` and `TURSO_AUTH_TOKEN`. Leave `DATABASE_URL` unset for `data/canvix-replica.db`, or point it at a new local file. | Local reads, periodic 30-second sync and writes forwarded to the primary. An explicit `DATABASE_URL` must be a file for this mode. |
+| Embedded replica for trusted server experiments | Set `LIBSQL_SYNC_URL=libsql://…` and `TURSO_AUTH_TOKEN`. Leave `DATABASE_URL` unset for `data/canvix-replica.db`, or point it at a new local file. | Local reads, periodic 30-second sync and writes forwarded to the primary. An explicit `DATABASE_URL` must be a file for this mode. |
 
 Prisma and its adapter currently resolve to **6.19.3**, with
 `@libsql/client` **0.8.1**. The **6.16.0** adapter's npm metadata also
@@ -70,16 +97,17 @@ persistence layer. Use a new test file for a Rust pilot. See
 [Turso's SDK comparison](https://docs.turso.tech/sdk/ts/reference) and
 [the pure-Rust engine's compatibility notes](https://github.com/tursodatabase/turso/blob/main/COMPAT.md).
 
-The pinned libSQL replica needs the primary for writes. The Air and Neo
-currently connect to the same Pro server. The browser can queue edits in an
-open editor during a disconnect and replay them after reconnecting. Offline
-cold launch and offline media uploads require additional app work. A full
-server replica contains account, session and provider data, so keep it and
-its token on a trusted server. A future per-user offline client can store
-selected designs and media and send authorised, idempotent edits to the
-server. A database sync that replaces a whole JSON row cannot arbitrate
-simultaneous edits inside that row. Hosted and replica operation still need
-an acceptance pass against a provisioned primary.
+The Astra, Sol and Opus reviews converge on one writable Pro primary and
+thin Air and Neo clients. Full replicas carry account, session and provider
+data, sensitive credentials and media BLOBs. Keep the replica modes for
+trusted server experiments. The pinned libSQL replica still needs its
+primary for writes. The browser can queue edits in an open editor during a
+disconnect and replay them after reconnecting. Offline cold launch and
+offline media uploads require additional app work. A future native client
+can cache selected designs and media per user and replay authorised,
+idempotent edits. A database sync that replaces a whole JSON row cannot
+arbitrate simultaneous edits inside that row. Hosted and replica operation
+still need an acceptance pass against a provisioned primary.
 
 ## Runtime and Packaging
 

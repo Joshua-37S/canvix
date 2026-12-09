@@ -19,3 +19,9 @@
 - Treat embedded clipboard metadata as a candidate, not as a prerequisite
   for using visible HTML. Preserve unsupported-object warnings and test
   UTF-16 offsets with multi-unit characters.
+- Test SQLite settings after a Prisma transaction. The libSQL client gives
+  the transaction its current connection and opens a fresh connection for
+  the next query.
+- Exercise scheduled backups through launchd. The macOS SQLite CLI rejected
+  a pre-created empty destination for `VACUUM INTO`; a new path inside a
+  private staging directory worked. Restore the result to a separate file.

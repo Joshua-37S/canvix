@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic'
 import { X, Keyboard, Eye } from 'lucide-react'
 import { useAppStore } from '@/store/app-store'
 import { useEditorStore, type PanelId } from '@/store/editor-store'
-import { readPastedElements, readForeignPaste, convertForeignPaste, capturePastedImage, fileFromClipboard } from '@/lib/clipboard/system-clipboard'
+import { readPastedElements, readForeignPaste, convertForeignPaste, capturePastedImage, diagnosePaste, fileFromClipboard } from '@/lib/clipboard/system-clipboard'
 import { TopBar } from './TopBar'
 import { LeftRail } from './LeftRail'
 import { ContextToolbar } from './PropertiesBar'
@@ -444,6 +444,7 @@ export default function Editor() {
         }
         return
       }
+      diagnosePaste(dt)
 
       // read EVERYTHING synchronously — the DataTransfer is neutered
       // the moment this handler returns (async continuations see '');
@@ -475,10 +476,11 @@ export default function Editor() {
         return
       }
       if (foreign) {
-        e.preventDefault()
         const designId = state.designId
+        if (!designId) return
+        e.preventDefault()
         const pageId = state.pages[state.currentPage]?.id
-        void convertForeignPaste(foreign).then(({ pages, report }) => {
+        void convertForeignPaste(foreign, designId).then(({ pages, report }) => {
           const latest = useEditorStore.getState()
           if (latest.readOnly || latest.designId !== designId || latest.pages[latest.currentPage]?.id !== pageId) return
           const [first, ...rest] = pages

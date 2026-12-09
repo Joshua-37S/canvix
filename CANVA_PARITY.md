@@ -73,6 +73,25 @@ browser WebAssembly standard library or bindings tool. Builds copy the
 native executable alongside the standalone Next server. The pure Rust
 library does not depend on the server or runtime.
 
+In the private Pro deployment, the route uses the editor's normal
+access policy. Each request names an existing design. An account-owned
+design requires its owner's verified session, and a legacy or guest
+design is editable with its link inside the private tailnet. Browser
+requests also pass the same-origin check. The route limits the
+request stream to 3 MiB, invokes at most two helpers at once, and uses
+stdin, a five-second kill timeout and a 3 MiB output limit. A local
+`/api/media/<id>` reference must match a finalized upload owned by
+the signed-in account or the calling browser's anonymous token.
+Other images become empty editable frames. External CDN URLs, including
+their signed query strings, never become image sources in the saved design.
+
+For calibration, run the development app and add
+`?canvixPasteDiagnostics=1` to the editor URL. You can also start the
+dev app with `NEXT_PUBLIC_CANVIX_PASTE_DIAGNOSTICS=1`. Each browser
+console entry contains only `mime`, `byteLength` and `sha256`.
+The diagnostic samples up to 16 text and eight file representations,
+each up to 3 MiB, and is disabled in production.
+
 When testing a real Canva tab, copy a synthetic canvas containing one
 editable heading, a shape and a picture. Confirm which of the following
 survive the browser clipboard event, without recording workspace IDs,

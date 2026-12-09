@@ -57,14 +57,42 @@ export function readForeignPaste(dt: DataTransfer): ForeignPaste | null {
   }
 }
 
-export async function convertForeignPaste(paste: ForeignPaste) {
+/** Development calibration logs only the fingerprint of each representation. */
+export function diagnosePaste(dt: DataTransfer) {
+  if (process.env.NODE_ENV !== 'development' ||
+      (process.env.NEXT_PUBLIC_CANVIX_PASTE_DIAGNOSTICS !== '1' &&
+       new URLSearchParams(window.location.search).get('canvixPasteDiagnostics') !== '1')) return
+
+  const maxBytes = 3 * 1024 * 1024
+  const mimeType = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/i
+  async function fingerprint(mime: string, bytes: ArrayBuffer | Uint8Array<ArrayBuffer>) {
+    const digest = await crypto.subtle.digest('SHA-256', bytes)
+    const sha256 = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+    console.info({ mime, byteLength: bytes.byteLength, sha256 })
+  }
+  // DataTransfer is readable only during the paste event.
+  for (const mime of dt.types.slice(0, 16)) {
+    if (mime.length > 100 || !mimeType.test(mime)) continue
+    const value = dt.getData(mime)
+    if (value.length > maxBytes) continue
+    const bytes = new TextEncoder().encode(value)
+    if (bytes.byteLength <= maxBytes) void fingerprint(mime, bytes).catch(() => undefined)
+  }
+  for (const file of Array.from(dt.files).slice(0, 8)) {
+    if (file.type.length <= 100 && mimeType.test(file.type) && file.size <= maxBytes) {
+      void file.arrayBuffer().then((bytes) => fingerprint(file.type, bytes)).catch(() => undefined)
+    }
+  }
+}
+
+export async function convertForeignPaste(paste: ForeignPaste, designId: string) {
   if (paste.input.length > MAX_FOREIGN_PASTE || new TextEncoder().encode(paste.input).length > MAX_FOREIGN_PASTE) {
     throw new Error('Copy a smaller selection. Clipboard imports are limited to 512 KiB.')
   }
   const response = await fetch('/api/import/canva-paste', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ format: paste.format, input: paste.input }),
+    body: JSON.stringify({ designId, format: paste.format, input: paste.input }),
     signal: AbortSignal.timeout(10_000),
   })
   const result = await response.json() as {
