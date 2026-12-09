@@ -352,15 +352,22 @@ export function BgRemoverPopover({ el }: { el: ImageElement }) {
     ? phase === 'provider'
       ? 'Removing…'
       : phase === 'model'
-        ? 'Loading model…'
+        ? `Loading ${progress}%…`
         : 'Removing…'
-    : 'BG Remover'
+    : 'Remove Background'
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button className={btnBase} data-active={open} disabled={busy} title="BG Remover — remove the image background" aria-label="Remove background">
-          {busy ? <Loader2 size={14} className="animate-spin" /> : <Eraser size={14} />}
-          <span className="text-[12px] hidden lg:inline">{label}</span>
+        <button
+          className="inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-lg bg-gradient-to-r from-[#7630D7] to-[#02C0CC]/90 hover:brightness-110 text-white text-[12px] font-semibold shadow-sm shadow-[#7630D7]/30 transition-all shrink-0 whitespace-nowrap disabled:opacity-60"
+          data-active={open}
+          data-testid="remove-background-button"
+          disabled={busy}
+          title="Remove Background — one-click cut-out"
+          aria-label="Remove background"
+        >
+          {busy ? <Loader2 size={13} className="animate-spin" /> : <Sparkles size={13} />}
+          <span>{label}</span>
         </button>
       </PopoverTrigger>
       <PopoverContent align="center" side="bottom" className="w-[300px] rounded-2xl bg-[#1A1C22] border-white/10 text-white p-3.5">

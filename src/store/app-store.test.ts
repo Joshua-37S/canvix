@@ -21,6 +21,10 @@ describe('app store view transitions', () => {
     vi.spyOn(history, 'replaceState').mockImplementation(() => {})
   })
 
+  it('defaults to the workspace dashboard view', () => {
+    expect(useAppStore.getInitialState().view).toBe('dashboard')
+  })
+
   it('goDashboard resets the window scroll', () => {
     useAppStore.getState().goDashboard()
     expect(useAppStore.getState().view).toBe('dashboard')

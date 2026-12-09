@@ -2,16 +2,15 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
-import { X, Keyboard, Eye } from 'lucide-react'
+import { X, Keyboard, Eye, ChevronLeft } from 'lucide-react'
 import { useAppStore } from '@/store/app-store'
 import { useEditorStore, type PanelId } from '@/store/editor-store'
 import { readPastedElements, readForeignPaste, convertForeignPaste, capturePastedImage, fileFromClipboard } from '@/lib/clipboard/system-clipboard'
 import { TopBar } from './TopBar'
 import { LeftRail } from './LeftRail'
-import { ContextToolbar } from './PropertiesBar'
+import { ContextToolbar, EditorContextBar } from './PropertiesBar'
 import { MobilePropsSheet } from './MobilePropsSheet'
 import { PageBar } from './PageBar'
-import { ZoomControls } from './ZoomControls'
 import { PreviewOverlay } from './PreviewOverlay'
 import { PresenterOverlay } from './PresenterOverlay'
 import { TemplatesPanel } from './panels/TemplatesPanel'
@@ -455,15 +454,29 @@ export default function Editor() {
       // 1. OS image → the media-store library rail (D1)
       if (img) {
         e.preventDefault()
+        const feedback = toast({
+          title: 'Pasting image…',
+          description: 'Uploading image to your workspace library.',
+        })
         void (async () => {
           const file = await fileFromClipboard(img)
           const { uploadImageToLibrary, addImageFromFile, addImageFromSrc } = await import('@/components/editor/add-element')
           try {
             const { src, w, h } = await uploadImageToLibrary(file)
             addImageFromSrc(src, w, h)
+            feedback.update({
+              id: feedback.id,
+              title: 'Image pasted',
+              description: `${w} × ${h} px · ⌘Z to undo`,
+            })
           } catch {
             // library rail failed (quota/offline) → document embed
             await addImageFromFile(file).catch(() => undefined)
+            feedback.update({
+              id: feedback.id,
+              title: 'Image pasted',
+              description: 'Embedded on canvas · ⌘Z to undo',
+            })
           }
         })()
         return
@@ -472,15 +485,27 @@ export default function Editor() {
       if (els.length) {
         e.preventDefault()
         state.pasteElements(els)
+        toast({
+          title: `Pasted ${els.length} element${els.length === 1 ? '' : 's'}`,
+          description: '⌘Z to undo',
+        })
         return
       }
       if (foreign) {
         e.preventDefault()
         const designId = state.designId
         const pageId = state.pages[state.currentPage]?.id
+        const sourceLabel = foreign.explicitCanva ? 'Canva' : 'clipboard'
+        const feedback = toast({
+          title: `Importing from ${sourceLabel}…`,
+          description: 'Converting layers, shapes and text into editable objects.',
+        })
         void convertForeignPaste(foreign).then(({ pages, report }) => {
           const latest = useEditorStore.getState()
-          if (latest.readOnly || latest.designId !== designId || latest.pages[latest.currentPage]?.id !== pageId) return
+          if (latest.readOnly || latest.designId !== designId || latest.pages[latest.currentPage]?.id !== pageId) {
+            feedback.dismiss()
+            return
+          }
           const [first, ...rest] = pages
           if (first?.elements.length) latest.pasteElements(first.elements)
           if (report.converted) {
@@ -494,15 +519,27 @@ export default function Editor() {
             }
           }
           const warnings = [
-            report.unsupportedCount ? `${report.unsupportedCount} warnings` : '',
-            report.fontFallbacks.length ? `${report.fontFallbacks.length} font substitutions` : '',
+            rest.length > 0 ? `${pages.length} pages` : '',
+            report.fontFallbacks.length ? `${report.fontFallbacks.length} font match${report.fontFallbacks.length === 1 ? '' : 'es'}` : '',
+            report.unsupportedCount ? `${report.unsupportedCount} note${report.unsupportedCount === 1 ? '' : 's'}` : '',
           ].filter(Boolean)
-          toast({
-            title: report.converted ? `Pasted ${report.converted} editable objects` : 'No editable objects found',
-            description: [...warnings, ...report.unsupported.slice(0, 2)].join(' · ') || undefined,
+          const detail = [...warnings, ...report.unsupported.slice(0, 2)].join(' · ')
+          feedback.update({
+            id: feedback.id,
+            title: report.converted
+              ? `Pasted ${report.converted} editable ${foreign.explicitCanva ? 'Canva ' : ''}object${report.converted === 1 ? '' : 's'}`
+              : 'No editable objects found',
+            description: report.converted
+              ? (detail ? `${detail} · ⌘Z to undo` : 'Ready to edit · ⌘Z to undo')
+              : detail || 'Try copying a smaller selection.',
           })
         }).catch((error: unknown) => {
-          toast({ title: 'Clipboard import failed', description: error instanceof Error ? error.message : 'Try a smaller selection.' })
+          feedback.update({
+            id: feedback.id,
+            title: 'Clipboard import failed',
+            description: error instanceof Error ? error.message : 'Try a smaller selection.',
+            variant: 'destructive',
+          })
         })
         return
       }
@@ -511,6 +548,7 @@ export default function Editor() {
       if (plain.trim()) {
         e.preventDefault()
         state.pasteElements([createTextElement({ text: plain.slice(0, 20_000), align: 'left' })])
+        toast({ title: 'Text pasted', description: 'Double-click to edit · ⌘Z to undo' })
         return
       }
       // Internal clipboard, for browsers that expose no OS clipboard data.
@@ -609,21 +647,21 @@ export default function Editor() {
           <aside
             className={
               isMobile
-                ? 'fixed inset-x-0 bottom-14 top-14 z-40 bg-[#16181D] shadow-2xl flex flex-col'
-                : 'w-[340px] bg-[#16181D] border-r border-white/[0.07] flex flex-col shrink-0'
+                ? 'fixed inset-x-0 bottom-14 top-12 z-40 bg-[#16181D] shadow-2xl flex flex-col'
+                : 'relative w-[308px] xl:w-[330px] bg-[#16181D] border-r border-white/[0.07] flex flex-col shrink-0 z-20'
             }
           >
             <CommentsPanel />
           </aside>
         ) : (
           <>
-        {/* panel — desktop: sidebar; mobile: overlay sheet */}
+        {/* panel — desktop: crisp collapsible drawer; mobile: overlay sheet */}
         {hasPanel && (
           <aside
             className={
               isMobile
-                ? 'fixed inset-x-0 bottom-14 top-14 z-40 bg-[#16181D] shadow-2xl flex flex-col'
-                : 'w-[320px] bg-[#16181D] border-r border-white/[0.07] flex flex-col shrink-0'
+                ? 'fixed inset-x-0 bottom-14 top-12 z-40 bg-[#16181D] shadow-2xl flex flex-col'
+                : 'relative w-[296px] xl:w-[320px] bg-[#16181D] border-r border-white/[0.07] flex flex-col shrink-0 z-20'
             }
           >
             {isMobile && (
@@ -635,16 +673,29 @@ export default function Editor() {
               </div>
             )}
             <div className="flex-1 min-h-0">{renderPanel()}</div>
+            {/* Canva-style collapsible drawer tab on desktop */}
+            {!isMobile && (
+              <button
+                onClick={() => setPanel(null)}
+                className="hidden md:flex absolute -right-[18px] top-1/2 -translate-y-1/2 h-14 w-[18px] items-center justify-center rounded-r-lg bg-[#16181D] border border-l-0 border-white/10 text-white/50 hover:text-white hover:bg-[#222530] shadow-md transition-colors z-30"
+                title="Collapse drawer"
+                aria-label="Collapse drawer"
+              >
+                <ChevronLeft size={13} />
+              </button>
+            )}
           </aside>
         )}
           </>
         )}
 
-        {/* canvas workspace */}
-        <main className="flex-1 relative min-w-0 min-h-0" aria-label="Design canvas">
-          <CanvasStage />
+        {/* canvas workspace column: contextual top toolbar + stage + docked bottom page/zoom strip */}
+        <main className="flex-1 relative flex flex-col min-w-0 min-h-0" aria-label="Design canvas">
+          <EditorContextBar />
+          <div className="flex-1 relative min-h-0">
+            <CanvasStage />
+          </div>
           <PageBar />
-          <ZoomControls />
           {/* plugin renderers for elements on the canvas (hidden iframes) */}
           <PluginServiceLayer />
         </main>

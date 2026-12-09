@@ -8,14 +8,13 @@ import { cn } from '@/lib/utils'
 
 const PRESETS = [300, 200, 125, 100, 75, 50, 25, 10]
 
-/** canva-style zoom bar: −  [percent ▾]  +  fit — dropdown = 128px listbox, 40px items */
+/** Canva-style inline zoom slider + percentage dropdown + fit + canvas grid toggle. */
 export function ZoomControls() {
   const zoom = useEditorStore((s) => s.zoom)
   const zoomIn = useEditorStore((s) => s.zoomIn)
   const zoomOut = useEditorStore((s) => s.zoomOut)
   const setZoom = useEditorStore((s) => s.setZoom)
   const fitToScreen = useEditorStore((s) => s.fitToScreen)
-  // v0.18 (Wave 3): grid overlay + snap-to-grid
   const showGrid = useEditorStore((s) => s.showGrid)
   const setShowGrid = useEditorStore((s) => s.setShowGrid)
   const snapToGrid = useEditorStore((s) => s.snapToGrid)
@@ -25,6 +24,7 @@ export function ZoomControls() {
 
   const [open, setOpen] = useState(false)
   const percent = Math.round(zoom * 100)
+  const sliderVal = Math.min(300, Math.max(10, percent))
   const isFit = Math.abs(zoom - 1) < 0.001 || percent === 100
 
   const applyPreset = (p: number) => {
@@ -33,39 +33,69 @@ export function ZoomControls() {
   }
 
   const doFill = () => {
-    // Fill = zoom page to cover the viewport height
     const vp = useEditorStore.getState().viewport
-    const { width, height } = useEditorStore.getState()
+    const { height } = useEditorStore.getState()
     if (vp.height > 50) {
       setZoom(Math.max(0.05, (vp.height - 60) / height))
     } else {
       setZoom(1)
     }
-    void width
     setOpen(false)
   }
 
+  const sliderProgress = ((sliderVal - 10) / (300 - 10)) * 100
+
   return (
-    <div className="absolute bottom-3 right-3 z-30 flex items-center gap-0.5 rounded-xl bg-[#1D1F26]/95 backdrop-blur border border-white/10 shadow-xl shadow-black/40 px-1 py-1">
-      <button className="h-10 w-10 rounded-xl flex items-center justify-center text-white/75 hover:bg-white/10 hover:text-white" onClick={zoomOut} aria-label="Zoom out" title="Zoom out">
-        <ZoomOut size={16} />
-      </button>
+    <div className="relative flex items-center gap-1 shrink-0">
+      {/* Zoom slider (desktop) */}
+      <div className="hidden sm:flex items-center gap-1.5 mr-0.5">
+        <button
+          className="h-7 w-7 rounded-lg flex items-center justify-center text-white/60 hover:bg-white/10 hover:text-white transition-colors"
+          onClick={zoomOut}
+          aria-label="Zoom out"
+          title="Zoom out (-)"
+        >
+          <ZoomOut size={14} />
+        </button>
+        <input
+          type="range"
+          min={10}
+          max={300}
+          step={1}
+          value={sliderVal}
+          onChange={(e) => setZoom(Number(e.target.value) / 100)}
+          className="cv-slider w-24 lg:w-28"
+          style={{
+            background: `linear-gradient(to right, #7630D7 0%, #02C0CC ${sliderProgress}%, rgba(255,255,255,0.14) ${sliderProgress}%)`,
+          }}
+          aria-label="Zoom slider"
+          data-testid="zoom-slider"
+        />
+        <button
+          className="h-7 w-7 rounded-lg flex items-center justify-center text-white/60 hover:bg-white/10 hover:text-white transition-colors"
+          onClick={zoomIn}
+          aria-label="Zoom in"
+          title="Zoom in (+)"
+        >
+          <ZoomIn size={14} />
+        </button>
+      </div>
+
+      {/* Percentage dropdown */}
       <button
-        className="h-10 min-w-[64px] px-2 rounded-xl text-[13px] font-semibold text-white/90 hover:bg-white/10 flex items-center justify-center gap-1"
+        className="h-7 min-w-[54px] px-2 rounded-lg text-[12px] font-semibold tabular-nums text-white/85 hover:bg-white/10 flex items-center justify-center gap-0.5 transition-colors"
         onClick={() => setOpen(!open)}
         aria-label="Zoom options"
         aria-expanded={open}
         aria-haspopup="listbox"
-        title="Zoom options"
+        title="Zoom presets"
       >
-        {percent}% <ChevronsUpDown size={11} className="opacity-50" />
+        {percent}% <ChevronsUpDown size={10} className="opacity-50" />
       </button>
-      <button className="h-10 w-10 rounded-xl flex items-center justify-center text-white/75 hover:bg-white/10 hover:text-white" onClick={zoomIn} aria-label="Zoom in" title="Zoom in">
-        <ZoomIn size={16} />
-      </button>
-      <span className="h-5 w-px bg-white/15 mx-0.5" aria-hidden="true" />
+
+      {/* Fit to screen */}
       <button
-        className="h-10 w-10 rounded-xl flex items-center justify-center text-white/75 hover:bg-white/10 hover:text-white"
+        className="h-7 w-7 rounded-lg flex items-center justify-center text-white/65 hover:bg-white/10 hover:text-white transition-colors"
         onClick={() => {
           if (canvasBridge.fitToScreen) canvasBridge.fitToScreen()
           else fitToScreen()
@@ -73,53 +103,56 @@ export function ZoomControls() {
         aria-label="Fit to screen"
         title="Fit to screen"
       >
-        <Maximize size={16} />
+        <Maximize size={14} />
       </button>
-      {/* v0.18 (Wave 3): grid overlay toggle */}
+
+      <span className="h-4 w-px bg-white/10 mx-0.5" aria-hidden="true" />
+
+      {/* Canvas grid overlay toggle */}
       <button
         className={cn(
-          'h-10 w-10 rounded-xl flex items-center justify-center hover:bg-white/10 hover:text-white',
-          showGrid ? 'text-[#02C0CC] bg-white/10' : 'text-white/75'
+          'h-7 w-7 rounded-lg flex items-center justify-center hover:bg-white/10 hover:text-white transition-colors',
+          showGrid ? 'text-[#02C0CC] bg-white/10' : 'text-white/60',
         )}
         onClick={() => setShowGrid(!showGrid)}
         aria-label="Toggle grid"
         aria-pressed={showGrid}
-        title="Grid overlay"
+        title="Canvas grid overlay"
         data-testid="grid-toggle"
       >
-        <Grid3x3 size={16} />
+        <Grid3x3 size={14} />
       </button>
-      {/* v0.18 (Wave 3): snap to grid (visible when grid is on) */}
+
       {showGrid && (
-        <button
-          className={cn(
-            'h-10 w-10 rounded-xl flex items-center justify-center hover:bg-white/10 hover:text-white',
-            snapToGrid ? 'text-[#02C0CC] bg-white/10' : 'text-white/75'
-          )}
-          onClick={() => setSnapToGrid(!snapToGrid)}
-          aria-label="Snap to grid"
-          aria-pressed={snapToGrid}
-          title="Snap to grid"
-          data-testid="snap-toggle"
-        >
-          <Magnet size={15} />
-        </button>
-      )}
-      {showGrid && (
-        <select
-          value={gridSize}
-          onChange={(e) => setGridSize(Number(e.target.value))}
-          className="h-8 rounded-lg bg-black/30 border border-white/10 text-[12px] text-white/80 px-1.5 focus:outline-none focus:border-[#02C0CC]"
-          aria-label="Grid size"
-          title="Grid size"
-          data-testid="grid-size"
-        >
-          {[10, 20, 40, 80, 120].map((g) => (
-            <option key={g} value={g}>
-              {g}px
-            </option>
-          ))}
-        </select>
+        <>
+          <button
+            className={cn(
+              'h-7 w-7 rounded-lg flex items-center justify-center hover:bg-white/10 hover:text-white transition-colors',
+              snapToGrid ? 'text-[#02C0CC] bg-white/10' : 'text-white/60',
+            )}
+            onClick={() => setSnapToGrid(!snapToGrid)}
+            aria-label="Snap to grid"
+            aria-pressed={snapToGrid}
+            title="Snap to grid"
+            data-testid="snap-toggle"
+          >
+            <Magnet size={13} />
+          </button>
+          <select
+            value={gridSize}
+            onChange={(e) => setGridSize(Number(e.target.value))}
+            className="h-7 rounded-lg bg-black/30 border border-white/10 text-[11px] text-white/80 px-1.5 focus:outline-none focus:border-[#02C0CC]"
+            aria-label="Grid size"
+            title="Grid size"
+            data-testid="grid-size"
+          >
+            {[10, 20, 40, 80, 120].map((g) => (
+              <option key={g} value={g}>
+                {g}px
+              </option>
+            ))}
+          </select>
+        </>
       )}
 
       {open && (
@@ -129,35 +162,35 @@ export function ZoomControls() {
             className="cv-menu !min-w-[128px] !max-w-[128px] !p-1.5"
             role="listbox"
             aria-label="Zoom level"
-            style={{ right: 12, bottom: 56, left: 'auto', top: 'auto' }}
+            style={{ right: 12, bottom: 48, left: 'auto', top: 'auto' }}
           >
             {PRESETS.map((p) => (
               <button
                 key={p}
                 role="option"
                 aria-selected={percent === p}
-                className={cn('cv-menu-item !h-10 !justify-between', percent === p && 'bg-white/[0.08]')}
+                className={cn('cv-menu-item !h-8 !justify-between', percent === p && 'bg-white/[0.08]')}
                 onClick={() => applyPreset(p)}
               >
                 {p}%
-                {percent === p && <Check size={13} className="text-white/80" />}
+                {percent === p && <Check size={12} className="text-[#02C0CC]" />}
               </button>
             ))}
             <div className="cv-menu-sep" />
             <button
               role="option"
               aria-selected={isFit}
-              className="cv-menu-item !h-10 !justify-between"
+              className="cv-menu-item !h-8 !justify-between"
               onClick={() => {
-          if (canvasBridge.fitToScreen) canvasBridge.fitToScreen()
-          else fitToScreen()
-          setOpen(false)
-        }}
+                if (canvasBridge.fitToScreen) canvasBridge.fitToScreen()
+                else fitToScreen()
+                setOpen(false)
+              }}
             >
-              <span className="flex items-center gap-2"><Scan size={13} /> Fit</span>
-              {isFit && <Check size={13} className="text-white/80" />}
+              <span className="flex items-center gap-1.5"><Scan size={12} /> Fit</span>
+              {isFit && <Check size={12} className="text-[#02C0CC]" />}
             </button>
-            <button role="option" aria-selected={false} className="cv-menu-item !h-10" onClick={doFill}>
+            <button role="option" aria-selected={false} className="cv-menu-item !h-8" onClick={doFill}>
               Fill
             </button>
           </div>

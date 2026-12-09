@@ -205,7 +205,7 @@ export default function CanvasStage() {
   // ── fit to screen ──────────────────────────────────────────
   const fitToScreen = useCallback(() => {
     if (containerSize.w < 50 || containerSize.h < 50) return
-    const pad = showRulers ? 128 : 100
+    const pad = showRulers ? 112 : 68
     const z = Math.min((containerSize.w - pad) / pw, (containerSize.h - pad) / ph, 1.5)
     const clamped = Math.max(0.05, z)
     setZoom(clamped)

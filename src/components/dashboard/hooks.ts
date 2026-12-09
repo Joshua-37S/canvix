@@ -1,7 +1,8 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { DesignRecord, PageData } from '@/lib/types'
+import type { DesignRecord, PageData, TemplateRecord } from '@/lib/types'
+import { TEMPLATES } from '@/lib/templates'
 
 export interface DesignMeta {
   id: string
@@ -328,4 +329,62 @@ export function timeAgo(iso: string): string {
   const days = Math.floor(hours / 24)
   if (days < 30) return `${days} d ago`
   return new Date(iso).toLocaleDateString()
+}
+
+const FALLBACK_TEMPLATES: TemplateRecord[] = TEMPLATES.map((t) => ({
+  id: t.slug,
+  slug: t.slug,
+  name: t.name,
+  category: t.category,
+  width: t.width,
+  height: t.height,
+  accent: t.accent,
+  pages: t.pages,
+  ...(t.fields ? { fields: t.fields } : {}),
+}))
+
+/** Load the template catalogue directly from SQLite via GET /api/templates,
+ *  falling back to the bundled catalogue while loading or if offline. */
+export function useTemplates() {
+  const [templates, setTemplates] = useState<TemplateRecord[]>(FALLBACK_TEMPLATES)
+  const [loading, setLoading] = useState(true)
+  const [source, setSource] = useState<'fallback' | 'database'>('fallback')
+
+  useEffect(() => {
+    let cancelled = false
+    void fetch('/api/templates', { cache: 'default' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((rows: unknown) => {
+        if (cancelled || !Array.isArray(rows) || rows.length === 0) return
+        const parsed: TemplateRecord[] = rows.map((row) => {
+          const r = row as Record<string, unknown>
+          const pages = typeof r.pages === 'string' ? JSON.parse(r.pages || '[]') : (r.pages ?? [])
+          const fields = typeof r.fields === 'string' ? JSON.parse(r.fields || 'null') : r.fields
+          return {
+            id: String(r.id ?? r.slug ?? ''),
+            slug: String(r.slug ?? ''),
+            name: String(r.name ?? ''),
+            category: String(r.category ?? 'social'),
+            width: Number(r.width ?? 1080),
+            height: Number(r.height ?? 1080),
+            accent: String(r.accent ?? '#7630D7'),
+            pages: Array.isArray(pages) ? (pages as PageData[]) : [],
+            ...(Array.isArray(fields) && fields.length ? { fields } : {}),
+          }
+        })
+        setTemplates(parsed)
+        setSource('database')
+      })
+      .catch(() => {
+        /* keep bundled fallback */
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  return { templates, loading, source }
 }

@@ -228,6 +228,7 @@ interface EditorState {
   addPage: () => void
   deletePage: (index: number) => void
   duplicatePage: (index: number) => void
+  reorderPage: (fromIndex: number, toIndex: number) => void
   /** v0.19 (Wave 4): append fully-prepared pages (agentic plan apply).
    *  Coarse pages:replace sync — same event undo rides. */
   appendPages: (newPages: PageData[]) => void
@@ -894,6 +895,29 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     next.splice(index + 1, 0, copy)
     set({ pages: next, currentPage: index + 1, selectedIds: [] })
     emit({ kind: 'page:add', page: copy, afterId: next[index].id })
+  },
+
+  reorderPage: (fromIndex, toIndex) => {
+    const { pages, currentPage } = get()
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= pages.length ||
+      toIndex >= pages.length
+    ) {
+      return
+    }
+    get().pushHistory()
+    const next = [...pages]
+    const [moved] = next.splice(fromIndex, 1)
+    next.splice(toIndex, 0, moved)
+    let nextCurrent = currentPage
+    if (currentPage === fromIndex) nextCurrent = toIndex
+    else if (fromIndex < currentPage && toIndex >= currentPage) nextCurrent = currentPage - 1
+    else if (fromIndex > currentPage && toIndex <= currentPage) nextCurrent = currentPage + 1
+    set({ pages: next, currentPage: nextCurrent, selectedIds: [] })
+    emit({ kind: 'pages:replace', pages: stampPages(next, nowHlc()), width: get().width, height: get().height })
   },
 
   setCurrentPage: (index) => set({ currentPage: index, selectedIds: [] }),

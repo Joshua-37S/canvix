@@ -16,7 +16,7 @@ interface AppStore {
 }
 
 export const useAppStore = create<AppStore>((set) => ({
-  view: 'landing',
+  view: 'dashboard',
   pendingDesign: null,
   // v0.11.4: the address bar follows the view — the editor lives at
   // /design/<id>, everything else resets to /. replaceState (not push)

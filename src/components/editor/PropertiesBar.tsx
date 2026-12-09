@@ -12,8 +12,10 @@ import {
   Layers, SquareDashed, Crop, Spline, Table2, Rows3, Columns3, Trash, Upload, ExternalLink,
   Music, Film, Play, Repeat, Volume2, VolumeX, SlidersHorizontal, Activity, Puzzle, LayoutGrid, Wand2,
   BarChart3, LineChart, PieChart, ScatterChart, List, ListOrdered, Languages, Shrink, Hexagon, Shapes,
+  Zap, Ruler, MousePointer2, Brush, Eye, Maximize2,
 } from 'lucide-react'
 import { useEditorStore, selectedElements, currentPageData } from '@/store/editor-store'
+import { interactionMode } from '@/lib/editor-utils'
 import type { AudioElement, ChartElement, ChartSeries, EmbedElement, FrameElement, ImageElement, LineElement, PluginElement, ShapeElement, StickerElement, TableElement, TextElement, VideoElement, AnyElement, FrameShape, ChartKind } from '@/lib/types'
 import { FRAME_SHAPES, isGroup, CHART_KINDS, CHART_KIND_LABELS } from '@/lib/types'
 import { CHART_PALETTE, MAX_CHART_LABELS, MAX_CHART_SERIES, CHART_VALUE_LIMIT } from '@/lib/chart-geometry'
@@ -94,8 +96,8 @@ export function ContextToolbar({ variant = 'topbar' }: { variant?: 'topbar' | 'm
         // a one-row 40-icon horizontal scroll; the sheet scrolls, not this
         isSheet
           ? 'cv-sheet-tools flex min-w-0 flex-wrap items-center gap-1 content-start px-1.5 py-1.5'
-          : 'flex items-center gap-0.5 min-w-0 overflow-x-auto cv-scroll-dark',
-        isSheet ? '' : isTopbar ? 'h-14 items-center px-1' : 'h-14 items-center px-2 bg-[#16181D] border-t border-white/[0.09]'
+          : 'flex items-center gap-0.5 min-w-0 overflow-x-auto cv-tabscroll',
+        isSheet ? '' : isTopbar ? 'h-11 items-center px-3' : 'h-14 items-center px-2 bg-[#16181D] border-t border-white/[0.09]'
       )}
       aria-label="Selected element common controls"
       data-testid="ctx-toolbar"
@@ -349,11 +351,11 @@ export function ContextToolbar({ variant = 'topbar' }: { variant?: 'topbar' | 'm
               />
               {/* border colour + width */}
               <ToolbarPopover trigger={(open) => (
-                <button className="cv-tbtn gap-1 !px-2.5" data-active={open} aria-label="Border" title="Border">
-                  <SquareDashed size={14} /> <span className="text-[12px] hidden lg:inline">Border</span>
+                <button className="cv-tbtn gap-1 !px-2.5" data-active={open} aria-label="Border" title="Stroke & Border">
+                  <SquareDashed size={14} /> <span className="text-[12px] hidden sm:inline">Stroke</span>
                 </button>
               )}>
-                <div className="text-[12px] font-bold text-white/90 mb-2">Border</div>
+                <div className="text-[12px] font-bold text-white/90 mb-2">Stroke &amp; Border</div>
                 <div className="flex items-center gap-2 mb-2">
                   <span className="text-[11px] text-white/60">Colour</span>
                   <ColorMenu value={shape.stroke === 'transparent' ? '#FFFFFF' : shape.stroke} onChange={(c, committed) => committed ? update(ids, { stroke: c, strokeWidth: shape.strokeWidth || 4 }) : updateLive(ids, { stroke: c, strokeWidth: shape.strokeWidth || 4 })} title="Border colour" />
@@ -361,6 +363,17 @@ export function ContextToolbar({ variant = 'topbar' }: { variant?: 'topbar' | 'm
                 <SliderRow label="Width" value={shape.strokeWidth} min={0} max={40} step={1} onChange={(v) => updateLive(ids, { strokeWidth: v })} onCommit={() => update(ids, { strokeWidth: shape.strokeWidth })} />
                 {shape.type === 'rect' && <SliderRow label="Corner radius" value={shape.cornerRadius} min={0} max={Math.round(shape.width / 2)} step={1} onChange={(v) => updateLive(ids, { cornerRadius: v })} onCommit={() => update(ids, { cornerRadius: shape.cornerRadius })} />}
               </ToolbarPopover>
+              {shape.type === 'rect' && (
+                <ToolbarPopover trigger={(open) => (
+                  <button className="cv-tbtn gap-1 !px-2.5" data-active={open || shape.cornerRadius > 0} aria-label="Corner radius" title="Corner radius">
+                    <Maximize2 size={13} />
+                    <span className="text-[12px] hidden sm:inline">Radius</span>
+                    {shape.cornerRadius > 0 && <span className="text-[10.5px] text-white/55 tabular-nums">{shape.cornerRadius}</span>}
+                  </button>
+                )}>
+                  <SliderRow label="Corner radius" value={shape.cornerRadius} min={0} max={Math.round(shape.width / 2)} step={1} onChange={(v) => updateLive(ids, { cornerRadius: v })} onCommit={() => update(ids, { cornerRadius: shape.cornerRadius })} />
+                </ToolbarPopover>
+              )}
               {/* v0.18 (Wave 3): parametric polygon / star controls */}
               {(shape.type === 'polygon' || shape.type === 'star') && (
                 <ToolbarPopover
@@ -444,14 +457,15 @@ export function ContextToolbar({ variant = 'topbar' }: { variant?: 'topbar' | 'm
         </>
       ) : image ? (
         <>
+          {/* Prominent Remove Background button right at the front of the top contextual bar */}
+          <BgRemoverPopover el={image} />
+          <Divider />
           <TBtn onClick={() => state.openCrop(image.id)} title="Crop image" ariaLabel="Crop image">
             <Crop size={14} />
           </TBtn>
           {/* v0.18 (Wave 3): shape masks */}
           <MaskPopover el={image} ids={ids} />
           <ImageAdjustPopover el={image} ids={ids} />
-          {/* v0.4 Canva AI image tools */}
-          <BgRemoverPopover el={image} />
           <MagicEraserPopover el={image} />
           <EnhanceButton el={image} />
           {/* v0.26: instant local auto-adjust (brightness/contrast/saturation) */}
@@ -1619,6 +1633,131 @@ function ChartDataEditor({ chart, ids }: { chart: ChartElement; ids: string[] })
           {scatter ? 'One x,y point per row.' : chart.kind === 'donut' ? 'Donut renders the first series.' : 'Values update the chart live.'}
         </span>
       </div>
+    </div>
+  )
+}
+
+/** Dedicated 44px contextual toolbar bar above the canvas (modern Canva chrome).
+ *  Shows selected-element controls when an object is selected, or crisp
+ *  page-level controls (background, animate, layers, rulers, interaction mode)
+ *  when nothing is selected. */
+export function EditorContextBar() {
+  const selectedIds = useEditorStore((s) => s.selectedIds)
+  const pages = useEditorStore((s) => s.pages)
+  const currentPage = useEditorStore((s) => s.currentPage)
+  const panel = useEditorStore((s) => s.panel)
+  const setPanel = useEditorStore((s) => s.setPanel)
+  const animateOpen = useEditorStore((s) => s.animateOpen)
+  const toggleAnimate = useEditorStore((s) => s.toggleAnimate)
+  const showRulers = useEditorStore((s) => s.showRulers)
+  const toggleRulers = useEditorStore((s) => s.toggleRulers)
+  const editingMode = useEditorStore((s) => s.editingMode)
+  const setEditingMode = useEditorStore((s) => s.setEditingMode)
+  const tool = useEditorStore((s) => s.tool)
+  const setTool = useEditorStore((s) => s.setTool)
+
+  const page = pages[currentPage]
+  const bg = page?.background
+  const bgPreview =
+    bg?.type === 'gradient'
+      ? `linear-gradient(${bg.angle}deg, ${bg.from}, ${bg.to})`
+      : bg?.type === 'solid'
+        ? bg.color
+        : '#FFFFFF'
+
+  const mode = interactionMode(editingMode, tool)
+
+  return (
+    <div className="hidden md:flex h-11 shrink-0 items-center bg-[#191B23] border-b border-white/[0.07] z-30">
+      {selectedIds.length > 0 ? (
+        <div className="flex-1 min-w-0">
+          <ContextToolbar variant="topbar" />
+        </div>
+      ) : (
+        <div className="flex-1 min-w-0 flex items-center gap-1 px-3 overflow-x-auto cv-tabscroll">
+          <button
+            onClick={() => setPanel('background')}
+            className="cv-tbtn gap-2 !px-2.5"
+            data-active={panel === 'background'}
+            title="Page background colour"
+            aria-label="Page background colour"
+          >
+            <span
+              className="h-4 w-4 rounded-md border border-white/25 shrink-0 shadow-xs"
+              style={{ background: bgPreview }}
+            />
+            <span className="text-[12px] font-medium">Background</span>
+          </button>
+
+          <Divider />
+
+          <button
+            onClick={toggleAnimate}
+            className="cv-tbtn gap-1.5 !px-2.5"
+            data-active={animateOpen}
+            title="Animate page or elements"
+            aria-label="Animate"
+          >
+            <Zap size={13} className={cn(animateOpen && 'text-[#02C0CC]')} />
+            <span className="text-[12px] font-medium">Animate</span>
+          </button>
+
+          <button
+            onClick={() => setPanel('layers')}
+            className="cv-tbtn gap-1.5 !px-2.5"
+            data-active={panel === 'layers'}
+            title="Layers panel"
+            aria-label="Layers"
+          >
+            <Layers size={13} />
+            <span className="text-[12px] font-medium">Layers</span>
+          </button>
+
+          <button
+            onClick={toggleRulers}
+            className="cv-tbtn gap-1.5 !px-2.5"
+            data-active={showRulers}
+            title="Show or hide rulers (Shift+R)"
+            aria-label="Toggle rulers"
+          >
+            <Ruler size={13} />
+            <span className="text-[12px] font-medium">Rulers</span>
+          </button>
+
+          <div className="ml-auto flex items-center gap-1 rounded-lg bg-white/[0.04] border border-white/[0.08] p-0.5 shrink-0" role="group" aria-label="Interaction mode">
+            <button
+              onClick={() => { setEditingMode('editing'); setTool('select') }}
+              className={cn(
+                'h-7 px-2.5 rounded-md text-[11.5px] font-semibold flex items-center gap-1 transition-colors',
+                mode === 'editing' ? 'bg-white/[0.14] text-white' : 'text-white/55 hover:text-white',
+              )}
+              aria-pressed={mode === 'editing'}
+            >
+              <MousePointer2 size={12} /> Select
+            </button>
+            <button
+              onClick={() => { setEditingMode('editing'); setTool('draw') }}
+              className={cn(
+                'h-7 px-2.5 rounded-md text-[11.5px] font-semibold flex items-center gap-1 transition-colors',
+                mode === 'draw' ? 'bg-[#7630D7] text-white' : 'text-white/55 hover:text-white',
+              )}
+              aria-pressed={mode === 'draw'}
+            >
+              <Brush size={12} /> Draw
+            </button>
+            <button
+              onClick={() => setEditingMode('viewing')}
+              className={cn(
+                'h-7 px-2.5 rounded-md text-[11.5px] font-semibold flex items-center gap-1 transition-colors',
+                mode === 'viewing' ? 'bg-white/[0.14] text-white' : 'text-white/55 hover:text-white',
+              )}
+              aria-pressed={mode === 'viewing'}
+            >
+              <Eye size={12} /> View
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

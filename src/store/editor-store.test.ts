@@ -348,4 +348,15 @@ describe('markSaved version acknowledgment (v0.31.2, issue #122)', () => {
     expect(s.saving).toBe(false)
     expect(s.savedVersion).toBe(7)
   })
+
+  it('reorderPage moves pages and keeps currentPage tracking the active page', () => {
+    seedTwoPages()
+    useEditorStore.getState().addPage()
+    const idsBefore = useEditorStore.getState().pages.map((p) => p.id)
+    useEditorStore.getState().setCurrentPage(0)
+    useEditorStore.getState().reorderPage(0, 2)
+    const s = useEditorStore.getState()
+    expect(s.pages.map((p) => p.id)).toEqual([idsBefore[1], idsBefore[2], idsBefore[0]])
+    expect(s.currentPage).toBe(2)
+  })
 })
